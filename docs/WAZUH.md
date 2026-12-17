@@ -1,13 +1,9 @@
 # OpenUBA + Wazuh
 
-> **Wazuh versions.** Section 2 (OpenUBA -> Wazuh) is written for **both** 4.x and 5.0, with a separate
-> setup for each. Section 1 (Wazuh -> OpenUBA, the `WazuhConnector`) reads the 4.x `wazuh-alerts-*` index
-> and its alert fields. **It has not been adapted or tested against Wazuh 5.0**, which stores events in
-> `wazuh-events-v5-*` and findings in `wazuh-findings-v5-*` with the Wazuh Common Schema (`user.name`,
-> `source.ip`, `event.risk_score`, ...) instead of `data.*`/`rule.*`. Until the connector is ported, keep
-> pulling from a 4.x indexer or expect empty results on 5.0.
-
-OpenUBA works with [Wazuh](https://wazuh.com) in both directions:
+> **Wazuh versions.** Both directions are supported on 4.x and 5.0 (see "Not covered yet" for what was not run live on 5.0). Set `WAZUH_FLAVOR` for the pull direction
+> (section 1): `4x` (default) reads the `wazuh-alerts-*` index, `5x` reads the findings in
+> `wazuh-findings-v5-*` (Wazuh Common Schema: `user.name`, `source.ip`, `wazuh.rule.*`), `auto` asks the indexer.
+> Section 2 (push) has a separate setup for each version.
 
 ```
 Wazuh agents -> Wazuh manager -> Wazuh indexer (wazuh-alerts-*)
@@ -35,6 +31,15 @@ Configuration (environment variables):
 | `WAZUH_INDEXER_USER` | `admin` | use a read-only role in production |
 | `WAZUH_INDEXER_PASSWORD` | empty | never commit this |
 | `WAZUH_VERIFY_TLS` | `true` | set `false` only for lab setups with self-signed certs |
+| `WAZUH_FLAVOR` | `4x` | `4x` (alerts), `5x` (findings) or `auto` (probes `wazuh-findings-v5-*` once) |
+
+On 5.0 the connector reads **findings** (events that matched a detector rule), the equivalent of 4.x alerts.
+Severity keywords become numbers so `min_level` and the `n_high` feature keep working: informational 2, low 5,
+medium 8, high 12, critical 15 (`min_level` is matched against the bands 1-3, 4-6, 7-9, 10-13, 14-16). Rule ids are UUIDs,
+the entity is `user.name` (else the agent name), `rule_groups` comes from the rule tags (minus severity and
+`attack.*` tags, plus `authentication_failed` when `event.action` is an authentication failure) and MITRE ids/tactics
+from `wazuh.rule.mitre`. The 5.0 Docker deployment does not publish the indexer's 9200 port: add `ports: ["9200:9200"]`
+to `wazuh.indexer` (or join OpenUBA to the Wazuh Compose network) before pointing `WAZUH_INDEXER_URL` at it.
 
 The connection can also be set in the UI: **Settings > Integrations > Wazuh** (indexer URL, username,
 password, TLS verification, *Test Connection*). It is stored in `integration_settings` and used by the
@@ -199,11 +204,13 @@ alerts are called findings.
   `decoder/openuba-anomaly/0` and indexed in `wazuh-events-v5-security` (`user.name`, `event.risk_score`).
   The `openuba` detector produced 3 findings: risk 91.5 matched both rules, risk 42 only the anomaly rule.
   Logtest agreed before the detector was created. `scripts/verify_wazuh_emit.py` was not adapted and was
-  not run against 5.0 (it reads `wazuh-alerts-*`).
+  not run against 5.0 (it reads `wazuh-alerts-*`). `WazuhConnector(flavor="auto")` against the 5.0.0 indexer
+  detected `5x`, fetched the 3 findings (jdoe level 5 and 12 with T1078, svc-backup level 5) and returned 1 for `min_level=10`.
 
 ## Not covered yet
 
-- Pull direction (`WazuhConnector`, sync, detect) on Wazuh 5.0 (see the note at the top).
+- `sync/incremental`, `detect` and the UI test connection against a live 5.0 (only `WazuhConnector.fetch_events` was run there).
+- Findings only carry what the 5.0 detectors matched; there is no equivalent yet of reading all decoded events (`wazuh-events-v5-*`).
 
 - Wazuh server API (port 55000) for agent inventory and active response.
 - Prebuilt Wazuh dashboard for OpenUBA risk scores.
