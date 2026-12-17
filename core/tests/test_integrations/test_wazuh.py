@@ -11,7 +11,10 @@ from core.integrations.wazuh import (
     WazuhEmitter,
     anomaly_to_wazuh_event,
     build_alert_query,
+    build_finding_query,
+    levels_at_least,
     normalize_alert,
+    normalize_finding,
 )
 
 SSH_ALERT = {
@@ -169,3 +172,95 @@ def test_syslog_message_is_bare_json(monkeypatch):
     assert addr == ("wz", 514)
     # the wazuh json decoder needs the line to start with "{"
     assert json.loads(data.decode())["openuba"]["entity"] == "jdoe"
+
+
+FINDING = {
+    "@timestamp": "2026-12-17T14:50:10.888594659Z",
+    "wazuh": {
+        "agent": {"id": "002", "name": "wazuh-host"},
+        "integration": {"name": "openuba", "decoders": ["decoder/openuba-anomaly/0"]},
+        "protocol": {"location": "/var/log/openuba/anomalies.json"},
+        "event": {"id": "17e2d097"},
+        "rule": {
+            "id": "3d161b6c", "level": "high", "title": "OpenUBA high risk behavior",
+            "tags": ["high", "openuba", "attack.initial_access", "attack.t1078"],
+            "mitre": {"technique": {"id": ["T1078"]}, "tactic": {"name": ["Initial Access"]}},
+        },
+    },
+    "event": {"original": "{\"openuba\":{}}", "risk_score": 91.5},
+    "user": {"name": "jdoe"},
+    "source": {"ip": "203.0.113.9"},
+}
+
+
+def test_normalize_finding_with_user():
+    e = normalize_finding(FINDING)
+    assert e["entity"] == "jdoe" and e["entity_type"] == "user"
+    assert e["timestamp"] == FINDING["@timestamp"]
+    assert e["rule_level"] == 12 and e["rule_description"] == "OpenUBA high risk behavior"
+    assert e["rule_groups"] == ["openuba"]
+    assert e["mitre_ids"] == ["T1078"] and e["mitre_tactics"] == ["Initial Access"]
+    assert e["src_ip"] == "203.0.113.9" and e["host"] == "wazuh-host" and e["agent_id"] == "002"
+    assert e["decoder"] == "decoder/openuba-anomaly/0" and e["alert_id"] == "17e2d097"
+
+
+def test_normalize_finding_falls_back_to_host_and_marks_auth_failures():
+    doc = {"@timestamp": "t", "wazuh": {"agent": {"name": "web-01"}, "rule": {"level": "low"}},
+           "event": {"action": "authentication-failure"}, "user": {"name": "SYSTEM"}}
+    e = normalize_finding(doc)
+    assert (e["entity"], e["entity_type"]) == ("web-01", "host")
+    assert "authentication_failed" in e["rule_groups"] and e["rule_level"] == 5
+
+
+def test_normalize_empty_finding_does_not_raise():
+    assert normalize_finding({})["entity"] is None
+
+
+def test_levels_at_least_and_finding_query():
+    assert levels_at_least(0) == ["informational", "low", "medium", "high", "critical"]
+    assert levels_at_least(10) == ["high", "critical"]
+    q = build_finding_query(since="a", min_level=7, groups=["openuba"])["bool"]["filter"]
+    assert {"range": {"@timestamp": {"gte": "a"}}} in q
+    assert {"terms": {"wazuh.rule.level": ["medium", "high", "critical"]}} in q
+    assert {"terms": {"wazuh.rule.tags": ["openuba"]}} in q
+
+
+def test_default_flavor_is_4x_and_does_not_probe():
+    session = MagicMock()
+    session.request.return_value = _resp({"hits": {"hits": []}})
+    c = WazuhConnector(url="https://wz", session=session)
+    list(c.iter_alerts())
+    assert c.flavor == "4x" and c.index_pattern == "wazuh-alerts-*"
+    assert "wazuh-alerts-*" in session.request.call_args.args[1]
+
+
+def test_5x_fetch_events_queries_findings_and_normalizes():
+    session = MagicMock()
+    session.request.return_value = _resp({"hits": {"hits": [{"_source": FINDING, "sort": [1]}]}})
+    c = WazuhConnector(url="https://wz", session=session, flavor="5x")
+    events = c.fetch_events(min_level=10)
+    assert events[0]["entity"] == "jdoe"
+    call = session.request.call_args
+    assert "wazuh-findings-v5-*" in call.args[1]
+    assert call.kwargs["json"]["sort"][0] == {"@timestamp": "asc"}
+    assert call.kwargs["json"]["query"]["bool"]["filter"][0] == {"terms": {"wazuh.rule.level": ["high", "critical"]}}
+
+
+def test_auto_flavor_detects_5x_and_falls_back_to_4x():
+    ok = MagicMock()
+    ok.request.return_value = _resp({"count": 3})
+    assert WazuhConnector(url="https://wz", session=ok, flavor="auto").flavor == "5x"
+    bad = MagicMock()
+    bad.request.side_effect = RuntimeError("no such index")
+    assert WazuhConnector(url="https://wz", session=bad, flavor="auto").flavor == "4x"
+
+
+def test_flavor_from_env_and_validation(monkeypatch):
+    monkeypatch.setenv("WAZUH_FLAVOR", "5x")
+    assert WazuhConnector(url="https://wz").flavor == "5x"
+    monkeypatch.delenv("WAZUH_FLAVOR")
+    try:
+        WazuhConnector(url="https://wz", flavor="6x")
+        assert False
+    except ValueError:
+        pass

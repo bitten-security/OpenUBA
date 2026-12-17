@@ -2,8 +2,9 @@
 Copyright 2019-Present The OpenUBA Platform Authors
 wazuh siem integration
 
-inbound:  read alerts from the wazuh indexer (opensearch, wazuh-alerts-*) and
-          normalize them into openuba behavior events
+inbound:  read alerts from the wazuh indexer (opensearch) and normalize them into
+          openuba behavior events. wazuh 4.x: wazuh-alerts-*; wazuh 5.x: findings in
+          wazuh-findings-v5-* (wazuh common schema). the flavor is auto-detected
 outbound: emit openuba anomalies as json lines / syslog so wazuh can decode,
           correlate and alert on them (see integrations/wazuh/)
 '''
@@ -102,6 +103,101 @@ def normalize_alert(alert: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+# wazuh 5 rules carry a keyword severity instead of a 0-16 number. the number is
+# the middle of the 4.x band for that keyword so min_level / high-level features
+# (>= 10) keep their meaning
+LEVEL_NUMBERS = {"informational": 2, "low": 5, "medium": 8, "high": 12, "critical": 15}
+# lowest 4.x number of each band, used to turn min_level into keywords
+LEVEL_FLOORS = {"informational": 1, "low": 4, "medium": 7, "high": 10, "critical": 14}
+
+
+def levels_at_least(min_level: int) -> List[str]:
+    '''
+    wazuh 5 severity keywords whose band reaches min_level (a 4.x number)
+    '''
+    return [name for name, hi in (
+        ("informational", 3), ("low", 6), ("medium", 9), ("high", 13), ("critical", 16),
+    ) if hi >= min_level]
+
+
+def normalize_finding(doc: Dict[str, Any]) -> Dict[str, Any]:
+    '''
+    convert a wazuh 5 finding (_source of wazuh-findings-v5-*) into an openuba
+    event with the same shape normalize_alert produces. the entity is user.name
+    when present, else the agent (host).
+    '''
+    w = doc.get("wazuh") or {}
+    agent = w.get("agent") or {}
+    rule = w.get("rule") or {}
+    event = doc.get("event") or {}
+
+    user = None
+    for field in ("user.name", "user.target.name"):
+        text = str(_get(doc, field) or "").strip()
+        if text and text.lower() not in IGNORED_USERS and not text.endswith("$"):
+            user = text
+            break
+    if user:
+        entity, entity_type = user, "user"
+    else:
+        entity = agent.get("name") or agent.get("id")
+        entity_type = "host"
+
+    level_name = str(rule.get("level") or "").lower()
+    mitre = rule.get("mitre") or {}
+    tags = [str(t) for t in (rule.get("tags") or [])]
+    groups = [t for t in tags if t.lower() not in LEVEL_NUMBERS and not t.lower().startswith("attack.")]
+    action = str(event.get("action") or "").replace("_", "-").lower()
+    if "authentication-fail" in action and "authentication_failed" not in groups:
+        groups.append("authentication_failed")
+    decoders = (w.get("integration") or {}).get("decoders") or []
+
+    return {
+        "alert_id": (w.get("event") or {}).get("id") or event.get("doc_id"),
+        "timestamp": doc.get("@timestamp"),
+        "source": "wazuh",
+        "entity": entity,
+        "entity_type": entity_type,
+        "user": user,
+        "host": agent.get("name"),
+        "agent_id": agent.get("id"),
+        "src_ip": _get(doc, "source.ip"),
+        "rule_id": rule.get("id"),
+        "rule_level": LEVEL_NUMBERS.get(level_name),
+        "rule_description": rule.get("title"),
+        "rule_groups": groups,
+        "mitre_ids": (mitre.get("technique") or {}).get("id") or [],
+        "mitre_tactics": (mitre.get("tactic") or {}).get("name") or [],
+        "decoder": decoders[0] if decoders else None,
+        "location": (w.get("protocol") or {}).get("location"),
+        "full_log": event.get("original") or doc.get("message"),
+    }
+
+
+def build_finding_query(
+    since: Optional[str] = None,
+    until: Optional[str] = None,
+    min_level: int = 0,
+    groups: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    '''
+    build the opensearch bool query for fetching wazuh 5 findings
+    '''
+    filters: List[Dict[str, Any]] = []
+    if since or until:
+        rng: Dict[str, str] = {}
+        if since:
+            rng["gte"] = since
+        if until:
+            rng["lt"] = until
+        filters.append({"range": {"@timestamp": rng}})
+    if min_level > 0:
+        filters.append({"terms": {"wazuh.rule.level": levels_at_least(min_level)}})
+    if groups:
+        filters.append({"terms": {"wazuh.rule.tags": groups}})
+    return {"bool": {"filter": filters}} if filters else {"match_all": {}}
+
+
 def build_alert_query(
     since: Optional[str] = None,
     until: Optional[str] = None,
@@ -138,9 +234,10 @@ class WazuhConnector:
         username: Optional[str] = None,
         password: Optional[str] = None,
         verify_tls: Optional[bool] = None,
-        index_pattern: str = "wazuh-alerts-*",
+        index_pattern: Optional[str] = None,
         session: Any = None,
         timeout: int = 60,
+        flavor: Optional[str] = None,
     ):
         self.url = (url or os.getenv("WAZUH_INDEXER_URL", "https://localhost:9200")).rstrip("/")
         self.username = username or os.getenv("WAZUH_INDEXER_USER", "admin")
@@ -156,9 +253,38 @@ class WazuhConnector:
                 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
             except ImportError:
                 pass
-        self.index_pattern = index_pattern
+        # "4x" reads wazuh-alerts-* (the default, so existing setups keep working),
+        # "5x" reads wazuh-findings-v5-*, "auto" asks the indexer on first use.
+        # unset means WAZUH_FLAVOR
+        flavor = (flavor or os.getenv("WAZUH_FLAVOR") or "4x").lower()
+        if flavor not in ("4x", "5x", "auto"):
+            raise ValueError("flavor must be '4x', '5x' or 'auto'")
+        self._flavor = None if flavor == "auto" else flavor
+        self._index_pattern = index_pattern
         self.timeout = timeout
         self._session = session
+
+    @property
+    def flavor(self) -> str:
+        '''
+        "4x" or "5x"; in auto mode "5x" when the indexer holds wazuh 5 findings
+        '''
+        if self._flavor is None:
+            if self._index_pattern:
+                self._flavor = "5x" if "findings-v5" in self._index_pattern else "4x"
+            else:
+                try:
+                    self._request("GET", "/wazuh-findings-v5-*/_count")
+                    self._flavor = "5x"
+                except Exception:
+                    self._flavor = "4x"
+        return self._flavor
+
+    @property
+    def index_pattern(self) -> str:
+        return self._index_pattern or (
+            "wazuh-findings-v5-*" if self.flavor == "5x" else "wazuh-alerts-*"
+        )
 
     @property
     def session(self):
@@ -201,10 +327,12 @@ class WazuhConnector:
         '''
         stream raw alerts oldest-first using search_after pagination
         '''
+        v5 = self.flavor == "5x"
+        build = build_finding_query if v5 else build_alert_query
         body: Dict[str, Any] = {
             "size": page_size,
-            "query": build_alert_query(since, until, min_level, groups),
-            "sort": [{"timestamp": "asc"}, {"_doc": "asc"}],
+            "query": build(since, until, min_level, groups),
+            "sort": [{"@timestamp" if v5 else "timestamp": "asc"}, {"_doc": "asc"}],
         }
         fetched = 0
         while True:
@@ -224,7 +352,8 @@ class WazuhConnector:
         '''
         fetch alerts and return them normalized as openuba events
         '''
-        return [normalize_alert(a) for a in self.iter_alerts(**kwargs)]
+        normalize = normalize_finding if self.flavor == "5x" else normalize_alert
+        return [normalize(a) for a in self.iter_alerts(**kwargs)]
 
     def sync_to_elasticsearch(
         self,
