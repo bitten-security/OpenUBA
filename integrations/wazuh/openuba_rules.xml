@@ -1,4 +1,6 @@
 <!--
+  Wazuh 4.x ONLY. Wazuh 5.0 does not read XML rules: use integrations/wazuh/wazuh5/ (see docs/WAZUH.md).
+
   Wazuh rules for OpenUBA anomalies (emitted as JSON lines by WazuhEmitter).
   Install: copy to /var/ossec/etc/rules/openuba_rules.xml on the Wazuh manager
   and restart it. The built-in JSON decoder extracts the "openuba.*" fields.

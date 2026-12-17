@@ -1,5 +1,12 @@
 # OpenUBA + Wazuh
 
+> **Wazuh versions.** Section 2 (OpenUBA -> Wazuh) is written for **both** 4.x and 5.0, with a separate
+> setup for each. Section 1 (Wazuh -> OpenUBA, the `WazuhConnector`) reads the 4.x `wazuh-alerts-*` index
+> and its alert fields. **It has not been adapted or tested against Wazuh 5.0**, which stores events in
+> `wazuh-events-v5-*` and findings in `wazuh-findings-v5-*` with the Wazuh Common Schema (`user.name`,
+> `source.ip`, `event.risk_score`, ...) instead of `data.*`/`rule.*`. Until the connector is ported, keep
+> pulling from a 4.x indexer or expect empty results on 5.0.
+
 OpenUBA works with [Wazuh](https://wazuh.com) in both directions:
 
 ```
@@ -95,6 +102,8 @@ it over syslog UDP:
 | `WAZUH_EMIT_FILE` | file a Wazuh agent monitors, e.g. `/var/log/openuba/anomalies.json` |
 | `WAZUH_SYSLOG_HOST` / `WAZUH_SYSLOG_PORT` | Wazuh manager remote syslog listener (default port 514) |
 
+### Wazuh 4.x: manager syslog listener
+
 Manager side for syslog (`ossec.conf`, then restart the manager; publish `514/udp` when it runs in Docker):
 
 ```xml
@@ -111,6 +120,52 @@ Check the whole path with `python scripts/verify_wazuh_emit.py` (needs `WAZUH_SY
 Install `integrations/wazuh/openuba_rules.xml` on the manager (instructions inside the file).
 Rule `100900` fires for any OpenUBA anomaly; `100901` (level 8, MITRE T1078) fires when the risk
 score is 70 or higher.
+
+### Wazuh 5.0: rsyslog, agent, decoder, Sigma rules and detector
+
+Wazuh 5.0 removed the manager's syslog listener (`<remote><connection>syslog</connection>`), XML rules
+and XML decoders. The path becomes: OpenUBA -> syslog UDP -> **rsyslog** on a host with a **Wazuh agent** ->
+file -> agent `localfile` -> Engine decoder -> indexer -> detector -> finding. The emitter itself does not
+change (`WAZUH_SYSLOG_HOST` points at the rsyslog host, port 514, bare JSON line).
+
+1. **rsyslog** on the agent host writes the OpenUBA lines to a file and everything else to per-host files:
+
+   ```
+   module(load="imudp")
+   module(load="imtcp")
+   template(name="RemoteHostLogs" type="string" string="/var/log/remote/%FROMHOST-IP%.log")
+   template(name="RawLine" type="string" string="%rawmsg%\n")
+   ruleset(name="remote_in") {
+     if ($rawmsg startswith "{\"openuba\"") then {
+       action(type="omfile" file="/var/log/openuba/anomalies.json" template="RawLine")
+       stop
+     }
+     action(type="omfile" dynaFile="RemoteHostLogs")
+   }
+   input(type="imudp" port="514" ruleset="remote_in")
+   input(type="imtcp" port="514" ruleset="remote_in")
+   ```
+
+   Create `/var/log/openuba` and `/var/log/remote` owned by `syslog:adm` first (an existing file owned by
+   root makes rsyslog fail with `Permission denied`), and restrict who may send with the host firewall
+   (`<allowed-ips>` no longer exists).
+2. **Agent** `localfile` for `/var/log/openuba/anomalies.json` (`<log_format>syslog</log_format>`). In 5.0 the
+   agent is not installed with the manager; with Docker, run `wazuh/wazuh-agent` with a manager-minted
+   enrollment token and mount the log directories read-only. The raw line is kept in `event.original`.
+3. **Content** in `integrations/wazuh/wazuh5/`, created through the Indexer Content Manager API
+   (`/_plugins/_content_manager/...`): `integration.json` (integration `openuba`, category `security`),
+   `decoder.json` (decoder `decoder/openuba-anomaly/0`, no parent so it is the draft policy's root decoder,
+   maps `openuba.entity` -> `user.name`, `openuba.risk_score` -> `event.risk_score`, the description ->
+   `message`), `rule-anomaly.json` (replaces 100900, level low) and `rule-high-risk.json` (replaces 100901,
+   level high, `event.risk_score >= 70`, MITRE T1078). Order: create the integration, `PUT /policy/draft`
+   with that decoder's UUID as `root_decoder`, create decoder and rules, then promote draft -> test -> custom
+   (`POST /promote`). Verify with `POST /logtest` (`space: test`) before promoting to custom.
+4. **Detector** `detector.json`: create it with `POST /_plugins/_security_analytics/detectors`. Rules only
+   produce findings once a detector for the integration runs; `custom_rules` take the Content Manager rule
+   UUIDs, and the detector reads `wazuh-events-v5-security`.
+
+Findings land in `wazuh-findings-v5-security-*`. Rule ids 100900/100901 no longer exist: rules are UUIDs and
+alerts are called findings.
 
 ## Verified against a live Wazuh
 
@@ -139,8 +194,17 @@ score is 70 or higher.
   mount it into the manager container at `/var/ossec/etc/rules/`; `docker cp` is lost when the
   container is recreated.
 
+- Wazuh 5.0.0 (Docker single-node, manager/indexer/dashboard 5.0.0, agent 5.0.0 in a container): the
+  emitter path was run live. Two anomalies sent over UDP 514 to rsyslog reached the agent, were decoded by
+  `decoder/openuba-anomaly/0` and indexed in `wazuh-events-v5-security` (`user.name`, `event.risk_score`).
+  The `openuba` detector produced 3 findings: risk 91.5 matched both rules, risk 42 only the anomaly rule.
+  Logtest agreed before the detector was created. `scripts/verify_wazuh_emit.py` was not adapted and was
+  not run against 5.0 (it reads `wazuh-alerts-*`).
+
 ## Not covered yet
+
+- Pull direction (`WazuhConnector`, sync, detect) on Wazuh 5.0 (see the note at the top).
 
 - Wazuh server API (port 55000) for agent inventory and active response.
 - Prebuilt Wazuh dashboard for OpenUBA risk scores.
-- Emitter via file + agent `localfile` (only the syslog path was tested end to end).
+- Emitter writing the file directly on the agent host (`WAZUH_EMIT_FILE`): only the syslog path was tested end to end.
