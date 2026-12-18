@@ -17,7 +17,8 @@ def test_kwargs_empty_without_saved_settings(monkeypatch):
 
 def test_kwargs_from_saved_settings():
     cfg = {"url": "https://wz:9200", "username": "u", "password": "p", "verify_tls": False}
-    assert ws.connector_kwargs(cfg) == {"url": "https://wz:9200", "username": "u", "password": "p", "verify_tls": False}
+    assert ws.connector_kwargs(cfg) == {"url": "https://wz:9200", "username": "u", "password": "p",
+                                        "verify_tls": False, "flavor": "auto"}
 
 
 def test_kwargs_ignores_config_without_url():
@@ -96,3 +97,15 @@ def test_wazuh_connection_test_reports_cluster_and_bad_password():
     assert run(ok) == {"status": "connected", "cluster_name": "wazuh-cluster", "version": "7.10.2"}
     assert run(bad)["status"] == "error" and "401" in run(bad)["message"]
     assert asyncio.run(st._test_wazuh({}))["status"] == "error"
+
+
+def test_index_pattern_and_auto_flavor_from_settings():
+    cfg = {"url": "https://wz:9200", "index_pattern": "restored-wazuh-alerts-4.x-*"}
+    kw = ws.connector_kwargs(cfg)
+    assert kw["index_pattern"] == "restored-wazuh-alerts-4.x-*" and kw["flavor"] == "auto"
+    from core.integrations.wazuh import WazuhConnector
+    # a legacy pattern is read with the 4.x layout, a findings pattern with the 5.x one
+    assert WazuhConnector(**kw).flavor == "4x"
+    kw5 = ws.connector_kwargs({"url": "https://wz:9200", "index_pattern": "wazuh-findings-v5-*"})
+    assert WazuhConnector(**kw5).flavor == "5x"
+    assert ws.connector_kwargs({"url": "https://wz", "flavor": "5x"})["flavor"] == "5x"

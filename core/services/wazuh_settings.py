@@ -49,8 +49,13 @@ def connector_kwargs(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         kwargs["username"] = config["username"]
     if config.get("password"):
         kwargs["password"] = config["password"]
+    if config.get("index_pattern"):
+        kwargs["index_pattern"] = config["index_pattern"]
     if "verify_tls" in config:
         kwargs["verify_tls"] = bool(config["verify_tls"])
+    # saved from the UI: let the connector detect wazuh 4.x vs 5.x on the indexer (WAZUH_FLAVOR
+    # still wins when the saved settings say so explicitly)
+    kwargs["flavor"] = config.get("flavor") or "auto"
     return kwargs
 
 

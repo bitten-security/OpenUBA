@@ -153,6 +153,7 @@ const INTEGRATION_DEFS: IntegrationDef[] = [
             { key: 'url', label: 'Indexer URL', type: 'text', placeholder: 'https://wazuh-indexer:9200', required: true },
             { key: 'username', label: 'Username', type: 'text', placeholder: 'admin', required: true },
             { key: 'password', label: 'Password', type: 'password', placeholder: '', required: true },
+            { key: 'index_pattern', label: 'Alerts index pattern (optional)', type: 'text', placeholder: 'wazuh-alerts-*' },
             { key: 'verify_tls', label: 'Verify TLS certificate', type: 'toggle' },
         ],
     },
