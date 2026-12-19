@@ -10,8 +10,21 @@
 #   docker compose -f docker-compose.yml -f docker-compose.wazuh.yml --profile elastic up -d --build
 #
 # .env is git-ignored; never commit credentials. See docs/WAZUH.md.
+#
+# Start with the machine: every service restarts after a reboot or a crash unless it was
+# stopped by hand. The Docker daemon itself must start at boot: `systemctl enable docker`.
 services:
+  postgres:
+    restart: unless-stopped
+
+  elasticsearch:
+    restart: unless-stopped
+
+  kibana:
+    restart: unless-stopped
+
   backend:
+    restart: unless-stopped
     environment:
       CORS_ORIGINS: "http://localhost:3000,http://${OPENUBA_HOST:-localhost}:3000"
       ELASTICSEARCH_HOST: "http://elasticsearch:9200"
@@ -31,6 +44,7 @@ services:
         condition: service_started
 
   frontend:
+    restart: unless-stopped
     # Next.js inlines these at build time, so they are build args, not env
     build:
       args:

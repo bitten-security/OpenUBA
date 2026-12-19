@@ -76,6 +76,13 @@ called repeatedly (or scheduled). `GET /api/v1/wazuh/sync/state` shows the curso
 - Scheduling: set `WAZUH_SYNC_INTERVAL_SECONDS` (e.g. `60`) to run it in the background; optional
   `WAZUH_SYNC_MIN_LEVEL` and `WAZUH_SYNC_GROUPS` (comma separated) filter what is synced.
 
+### Start with the machine
+
+`docker-compose.wazuh.yml` sets `restart: unless-stopped` on every service, so the stack comes back after a
+reboot or crash. Two requirements: the Docker daemon must start at boot (`sudo systemctl enable docker`), and
+containers must have been created once with `up -d` (a restart policy does not create them). A container you
+stop by hand (`docker stop`, `docker-compose stop`/`down`) stays stopped until you `up -d` again.
+
 ## Detecting anomalies from Wazuh data
 
 `core/detection/wazuh_behavior.py` is a white-box, per-entity behavior baseline. Alerts are grouped per
