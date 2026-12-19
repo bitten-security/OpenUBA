@@ -212,6 +212,25 @@ def test_normalize_finding_falls_back_to_host_and_marks_auth_failures():
     assert "authentication_failed" in e["rule_groups"] and e["rule_level"] == 5
 
 
+def test_normalize_finding_user_from_ecs_related_and_source():
+    base = {"wazuh": {"agent": {"name": "gw"}}}
+    e = normalize_finding({**base, "source": {"user": {"name": "carol"}}})
+    assert (e["entity"], e["entity_type"]) == ("carol", "user")
+    e = normalize_finding({**base, "related": {"user": ["-", "dave"]}})
+    assert (e["entity"], e["entity_type"]) == ("dave", "user")
+
+
+def test_normalize_finding_network_event_uses_source_ip():
+    doc = {"wazuh": {"agent": {"name": "wazuh-host"}}, "source": {"ip": "192.168.3.50"},
+           "event": {"category": ["network"]}}
+    e = normalize_finding(doc)
+    assert (e["entity"], e["entity_type"]) == ("192.168.3.50", "ip")
+    assert e["host"] == "wazuh-host"
+    # non-network events keep the host fallback
+    doc["event"]["category"] = ["authentication"]
+    assert normalize_finding(doc)["entity_type"] == "host"
+
+
 def test_normalize_empty_finding_does_not_raise():
     assert normalize_finding({})["entity"] is None
 

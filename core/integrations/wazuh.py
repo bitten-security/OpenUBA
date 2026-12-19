@@ -120,6 +120,18 @@ def levels_at_least(min_level: int) -> List[str]:
     ) if hi >= min_level]
 
 
+# ecs fields that name the acting account in a wazuh 5 document, best first
+FINDING_USER_FIELDS = [
+    "user.name", "user.target.name", "source.user.name", "destination.user.name",
+]
+
+
+def _as_list(value: Any) -> List[Any]:
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
 def normalize_finding(doc: Dict[str, Any]) -> Dict[str, Any]:
     '''
     convert a wazuh 5 finding (_source of wazuh-findings-v5-*) into an openuba
@@ -132,13 +144,21 @@ def normalize_finding(doc: Dict[str, Any]) -> Dict[str, Any]:
     event = doc.get("event") or {}
 
     user = None
-    for field in ("user.name", "user.target.name"):
-        text = str(_get(doc, field) or "").strip()
+    candidates = [_get(doc, f) for f in FINDING_USER_FIELDS]
+    candidates += _as_list(_get(doc, "related.user"))
+    for value in candidates:
+        text = str(value or "").strip()
         if text and text.lower() not in IGNORED_USERS and not text.endswith("$"):
             user = text
             break
+    src_ip = _get(doc, "source.ip")
+    categories = [str(c).lower() for c in _as_list(event.get("category"))]
     if user:
         entity, entity_type = user, "user"
+    elif src_ip and "network" in categories:
+        # firewall / network events have no account: the client address tells actors
+        # apart, where the agent name would lump the whole network into one entity
+        entity, entity_type = str(src_ip), "ip"
     else:
         entity = agent.get("name") or agent.get("id")
         entity_type = "host"
@@ -161,7 +181,7 @@ def normalize_finding(doc: Dict[str, Any]) -> Dict[str, Any]:
         "user": user,
         "host": agent.get("name"),
         "agent_id": agent.get("id"),
-        "src_ip": _get(doc, "source.ip"),
+        "src_ip": src_ip,
         "rule_id": rule.get("id"),
         "rule_level": LEVEL_NUMBERS.get(level_name),
         "rule_description": rule.get("title"),
