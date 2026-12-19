@@ -2,6 +2,7 @@
 
 import React from 'react'
 
+import { useAiAssistantEnabled } from "@/lib/ai-assistant-pref"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -171,6 +172,7 @@ export function SettingsTabs() {
     const { user } = useAuth()
     const isAdmin = user?.role === 'admin'
     const isManager = user?.role === 'manager' || isAdmin
+    const [aiEnabled, setAiEnabled] = useAiAssistantEnabled()
 
     return (
         <Tabs defaultValue="general" className="space-y-4">
@@ -223,6 +225,14 @@ export function SettingsTabs() {
                                 <p className="text-sm text-muted-foreground">Automatically refresh dashboard data every 30 seconds.</p>
                             </div>
                             <Switch defaultChecked />
+                        </div>
+
+                        <div className="flex items-center justify-between">
+                            <div className="space-y-0.5">
+                                <Label className="text-base">AI Assistant</Label>
+                                <p className="text-sm text-muted-foreground">Show the AI chat button in the bottom corner. Applies at once, on this browser.</p>
+                            </div>
+                            <Switch checked={aiEnabled} onCheckedChange={setAiEnabled} />
                         </div>
 
                         <Button>Save Changes</Button>
