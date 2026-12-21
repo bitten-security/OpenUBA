@@ -30,6 +30,8 @@ def parse_wazuh_timestamp(value: str) -> datetime:
     if v.endswith("Z"):
         v = v[:-1] + "+00:00"
     v = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", v)
+    # wazuh 5 writes nanoseconds (9 digits); fromisoformat takes at most 6
+    v = re.sub(r"(\.\d{6})\d+", r"\1", v)
     dt = datetime.fromisoformat(v)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)

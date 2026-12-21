@@ -34,6 +34,10 @@ def test_parse_wazuh_timestamp_formats():
     assert parse_wazuh_timestamp("2026-07-16T03:44:01.875+0000") == expected
     assert parse_wazuh_timestamp("2026-07-16T03:44:01.875Z") == expected
     assert parse_wazuh_timestamp("2026-07-16T00:44:01.875-03:00") == expected
+    # wazuh 5 nanosecond precision, with Z and with an offset
+    ns = datetime(2026, 12, 17, 14, 50, 10, 888564, tzinfo=timezone.utc)
+    assert parse_wazuh_timestamp("2026-12-17T14:50:10.888564949+00:00") == ns
+    assert parse_wazuh_timestamp("2026-12-17T14:50:10.888594659Z").microsecond == 888594
 
 
 def test_format_query_timestamp():
