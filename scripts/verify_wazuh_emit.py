@@ -57,9 +57,10 @@ def main() -> int:
                 continue
             # look the alert up by its unique entity name instead of paging through recent alerts
             if v5:
+                # the decoder maps the entity to user.name; match_phrase works whether the
+                # field is mapped as keyword or analyzed text
                 body = {"size": 10, "sort": [{"@timestamp": "desc"}],
-                        "query": {"query_string": {"query": f'"{anomaly["entity"]}"',
-                                                   "fields": ["event.original", "user.name", "message"]}}}
+                        "query": {"match_phrase": {"user.name": anomaly["entity"]}}}
             else:
                 body = {"size": 5, "sort": [{"timestamp": "desc"}],
                         "query": {"query_string": {"query": f'"{anomaly["entity"]}"', "fields": ["full_log", "data.openuba.entity"]}}}
