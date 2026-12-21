@@ -389,3 +389,39 @@ def test_fetch_events_dedupes_on_5x_only():
     c5.iter_alerts = lambda **kw: iter(docs)
     out = c5.fetch_events()
     assert [e["integration"] for e in out] == ["system-auth"]
+
+
+def _load_resync():
+    import importlib.util
+    import os
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "scripts", "resync_wazuh_events.py")
+    spec = importlib.util.spec_from_file_location("resync_wazuh_events", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_resync_windows_cover_the_range_without_gaps_or_overlap():
+    from datetime import datetime, timedelta, timezone
+    mod = _load_resync()
+    start = datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc)
+    end = start + timedelta(hours=14)
+    spans = list(mod.windows(start, end, 6))
+    assert spans[0][0] == start and spans[-1][1] == end
+    assert all(a[1] == b[0] for a, b in zip(spans, spans[1:]))
+    assert [hi - lo for lo, hi in spans] == [timedelta(hours=6), timedelta(hours=6), timedelta(hours=2)]
+    assert list(mod.windows(end, start, 6)) == []
+
+
+def test_resync_earliest_reads_the_oldest_timestamp():
+    mod = _load_resync()
+
+    class FakeConnector:
+        def __init__(self, value):
+            self.value = value
+
+        def _request(self, method, path, body):
+            return {"aggregations": {"first": {"value_as_string": self.value}}}
+
+    assert mod.earliest(FakeConnector("2026-12-17T23:51:00.123456789Z"), "p").day == 17
+    assert mod.earliest(FakeConnector(None), "p") is None

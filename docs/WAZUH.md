@@ -274,6 +274,14 @@ alerts are called findings.
   then entity type); a tie goes to the integration that is not `openuba`. Repeats of the same line inside one integration are
   real and all stay, so counts are not lowered. It works inside one fetch only: a copy that reaches the index in a later fetch
   than its twin is not removed (the 60 s overlap re-reads both, which covers the usual case).
+- Cleaning up old duplicates: `dedupe_events` only affects what is read from now on, so `openuba-events` still holds the copies
+  stored before it. `scripts/resync_wazuh_events.py` rebuilds the index from Wazuh in windows (default 6 h; a window is
+  deduplicated as a whole). With no flags it is a dry run (raw vs kept events per window, nothing written). `--apply --backup`
+  copies the index to `<index>-bak-<date>`, clears it, writes it again and moves the sync cursor only after every window
+  succeeded; the backup is never removed by the script. On the lab VM the first dry run showed 44,595 raw events becoming
+  30,534 (about a third were second copies). Check that the connector reads the events index (`--pattern wazuh-events-v5-*`) and
+  not `wazuh-findings-v5-*`, because saved Settings only apply while the integration is enabled; otherwise the environment
+  (and its default pattern) is used. A 24 h first sync is capped at 50,000 documents, so a larger backlog needs this script.
 - The connector excludes `event.module: openuba` from the events and findings it reads, so OpenUBA never scores its own output.
 - `0.0.0.0` and `::` are not used as entities (DNS and firewall logs carry them); such events fall back to the agent host.
 
