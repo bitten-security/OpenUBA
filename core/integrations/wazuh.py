@@ -185,6 +185,7 @@ def normalize_finding(doc: Dict[str, Any]) -> Dict[str, Any]:
     if failed_login and "authentication_failed" not in groups:
         groups.append("authentication_failed")
     decoders = (w.get("integration") or {}).get("decoders") or []
+    integration = (w.get("integration") or {}).get("name")
 
     return {
         "alert_id": (w.get("event") or {}).get("id") or event.get("doc_id"),
@@ -203,9 +204,50 @@ def normalize_finding(doc: Dict[str, Any]) -> Dict[str, Any]:
         "mitre_ids": (mitre.get("technique") or {}).get("id") or [],
         "mitre_tactics": (mitre.get("tactic") or {}).get("name") or [],
         "decoder": decoders[0] if decoders else None,
+        "integration": integration,
         "location": (w.get("protocol") or {}).get("location"),
         "full_log": event.get("original") or doc.get("message"),
     }
+
+
+def _richness(event: Dict[str, Any]) -> int:
+    '''
+    how much the decoder extracted: a named user beats a client address beats the bare host
+    '''
+    return (4 if event.get("user") else 0) + (2 if event.get("src_ip") else 0) + (
+        1 if event.get("entity_type") != "host" else 0
+    )
+
+
+def dedupe_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    '''
+    wazuh 5 can decode the same log line in more than one integration (a catch-all decoder plus the
+    built-in one), storing one event per integration. keep only the copies from the integration that
+    extracted the most; ties go to an integration other than "openuba" (the lab catch-all).
+
+    only events that differ by integration are collapsed: identical lines inside one integration
+    are real repeats and all stay, so counts are not lowered. events without a log line or an
+    integration name are left alone. the order of the input is kept.
+    '''
+    groups: Dict[Any, Dict[str, List[Dict[str, Any]]]] = {}
+    for e in events:
+        if not e.get("full_log") or not e.get("integration"):
+            continue
+        key = (e.get("agent_id"), e.get("location"), e["full_log"])
+        groups.setdefault(key, {}).setdefault(e["integration"], []).append(e)
+
+    drop = set()
+    for by_integration in groups.values():
+        if len(by_integration) < 2:
+            continue
+        best = max(
+            by_integration,
+            key=lambda name: (max(_richness(e) for e in by_integration[name]), name != "openuba", name),
+        )
+        for name, docs in by_integration.items():
+            if name != best:
+                drop.update(id(e) for e in docs)
+    return [e for e in events if id(e) not in drop]
 
 
 def build_finding_query(
@@ -392,8 +434,9 @@ class WazuhConnector:
         '''
         fetch alerts and return them normalized as openuba events
         '''
-        normalize = normalize_finding if self.flavor == "5x" else normalize_alert
-        return [normalize(a) for a in self.iter_alerts(**kwargs)]
+        if self.flavor == "5x":
+            return dedupe_events([normalize_finding(a) for a in self.iter_alerts(**kwargs)])
+        return [normalize_alert(a) for a in self.iter_alerts(**kwargs)]
 
     def sync_to_elasticsearch(
         self,

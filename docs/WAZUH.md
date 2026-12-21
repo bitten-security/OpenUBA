@@ -246,8 +246,12 @@ alerts are called findings.
   (never `-v`) and `up -d`, or use Compose v2; `lvextend -r` may not resize ext4 when `lvresize_fs_helper` is
   missing, run `resize2fs` on the logical volume.
 
-- sshd decoder on 5.0: Wazuh 5.0 has no decoder for sshd lines forwarded through rsyslog (RFC3339 timestamp), so they were
-  indexed with the root decoder only and `user.name` / `source.ip` stayed empty. `integrations/wazuh/wazuh5/decoder-sshd.json`
+- sshd decoder on 5.0: the first time we tried, Wazuh 5.0 had no decoder for sshd lines forwarded through rsyslog (RFC3339
+  timestamp), so they were indexed with the root decoder only and `user.name` / `source.ip` stayed empty. Later the same lines
+  were also decoded by the built-in `system-auth` decoder (integration `system-activity`, with `related.user`, `related.ip` and
+  `event.reason`); we did not find out what changed (a content update after a restart is our guess). Check
+  `wazuh.integration.decoders` on a recent sshd event before installing this one: if `system-auth` is there, the decoder below is
+  redundant. `integrations/wazuh/wazuh5/decoder-sshd.json`
   (child of `decoder/lab-root/0`, check `contains("sshd[")`, `parse|event.original` for "Failed password for [invalid user] U from IP
   port N ssh2" and "Accepted password ...", then maps `event.category: authentication`, `event.action`, `event.outcome`,
   `process.name`) is installed by `scripts/install_wazuh5_sshd_decoder.py`: it creates the decoder in draft, promotes draft -> test,
@@ -263,6 +267,13 @@ alerts are called findings.
   `install_wazuh5_sshd_decoder.py --file integrations/wazuh/wazuh5/decoder.json --update-id <decoder uuid> --samples openuba`
   (draft -> test, logtest on three sample lines), then `--skip-create --custom --samples openuba` to promote. Anything that
   filtered OpenUBA anomalies on `user.name` must look at `source.ip` / `host.name` for those entity types.
+- One log line can be decoded by more than one integration and stored once per integration (an sshd line was in
+  `wazuh-events-v5-security` through the lab catch-all decoder and in `wazuh-events-v5-system-activity` through `system-auth`),
+  which doubled `n_auth_fail`. `dedupe_events` in `core/integrations/wazuh.py` runs on every 5.x fetch: events with the same
+  agent, file and log text from different integrations collapse to the copy that extracted the most (user, then source address,
+  then entity type); a tie goes to the integration that is not `openuba`. Repeats of the same line inside one integration are
+  real and all stay, so counts are not lowered. It works inside one fetch only: a copy that reaches the index in a later fetch
+  than its twin is not removed (the 60 s overlap re-reads both, which covers the usual case).
 - The connector excludes `event.module: openuba` from the events and findings it reads, so OpenUBA never scores its own output.
 - `0.0.0.0` and `::` are not used as entities (DNS and firewall logs carry them); such events fall back to the agent host.
 

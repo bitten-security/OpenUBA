@@ -12,6 +12,7 @@ from core.integrations.wazuh import (
     anomaly_to_wazuh_event,
     build_alert_query,
     build_finding_query,
+    dedupe_events,
     levels_at_least,
     normalize_alert,
     normalize_finding,
@@ -317,3 +318,74 @@ def test_flavor_from_env_and_validation(monkeypatch):
         assert False
     except ValueError:
         pass
+
+
+def _ev(integration, user=None, src_ip=None, etype=None, log="sshd[1]: Failed password for bob from 203.0.113.9 port 22",
+        eid=None, agent="002", location="/var/log/remote/x.log"):
+    return {"alert_id": eid or f"{integration}-{user}", "integration": integration, "user": user, "src_ip": src_ip,
+            "entity_type": etype or ("user" if user else "host"), "full_log": log, "agent_id": agent,
+            "location": location}
+
+
+def test_normalize_finding_exposes_the_integration():
+    doc = {"wazuh": {"integration": {"name": "system-auth", "decoders": ["decoder/system-auth/0"]}}}
+    assert normalize_finding(doc)["integration"] == "system-auth"
+
+
+def test_dedupe_keeps_the_copy_that_extracted_the_user():
+    poor = _ev("openuba")
+    rich = _ev("system-auth", user="bob", src_ip="203.0.113.9")
+    assert dedupe_events([poor, rich]) == [rich]
+    assert dedupe_events([rich, poor]) == [rich]
+
+
+def test_dedupe_tie_prefers_the_integration_that_is_not_the_lab_catch_all():
+    lab = _ev("openuba", user="bob", src_ip="203.0.113.9")
+    builtin = _ev("system-auth", user="bob", src_ip="203.0.113.9")
+    assert dedupe_events([lab, builtin]) == [builtin]
+
+
+def test_dedupe_keeps_repeats_inside_one_integration():
+    a = _ev("system-auth", user="bob", eid="1")
+    b = _ev("system-auth", user="bob", eid="2")
+    out = dedupe_events([a, b])
+    assert out == [a, b]
+
+
+def test_dedupe_repeated_lines_in_two_integrations_keep_every_repeat_of_the_best():
+    docs = [_ev("openuba", eid="o1"), _ev("openuba", eid="o2"),
+            _ev("system-auth", user="bob", eid="s1"), _ev("system-auth", user="bob", eid="s2")]
+    assert [e["alert_id"] for e in dedupe_events(docs)] == ["s1", "s2"]
+
+
+def test_dedupe_leaves_different_lines_agents_and_files_alone():
+    docs = [_ev("openuba", log="line a"), _ev("system-auth", user="bob", log="line b"),
+            _ev("openuba", agent="003"), _ev("system-auth", user="bob", location="/other.log")]
+    assert dedupe_events(docs) == docs
+
+
+def test_dedupe_ignores_events_without_a_log_line_or_integration():
+    docs = [_ev("openuba", log=None), _ev(None, user="bob"), {"alert_id": "x"}]
+    assert dedupe_events(docs) == docs
+
+
+def test_dedupe_keeps_input_order():
+    first = _ev("openuba", log="one", eid="a")
+    dup_poor = _ev("openuba", log="two", eid="b")
+    dup_rich = _ev("system-auth", user="bob", log="two", eid="c")
+    last = _ev("openuba", log="three", eid="d")
+    assert [e["alert_id"] for e in dedupe_events([first, dup_poor, dup_rich, last])] == ["a", "c", "d"]
+
+
+def test_fetch_events_dedupes_on_5x_only():
+    docs = [
+        {"@timestamp": "2026-12-21T12:00:00Z", "wazuh": {"agent": {"id": "002", "name": "h"},
+         "integration": {"name": "openuba"}, "protocol": {"location": "/l"}}, "event": {"original": "x y z"}},
+        {"@timestamp": "2026-12-21T12:00:00Z", "wazuh": {"agent": {"id": "002", "name": "h"},
+         "integration": {"name": "system-auth"}, "protocol": {"location": "/l"}}, "user": {"name": "bob"},
+         "event": {"original": "x y z"}},
+    ]
+    c5 = WazuhConnector(url="https://w:9200", flavor="5x")
+    c5.iter_alerts = lambda **kw: iter(docs)
+    out = c5.fetch_events()
+    assert [e["integration"] for e in out] == ["system-auth"]
