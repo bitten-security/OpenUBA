@@ -246,13 +246,26 @@ alerts are called findings.
   (never `-v`) and `up -d`, or use Compose v2; `lvextend -r` may not resize ext4 when `lvresize_fs_helper` is
   missing, run `resize2fs` on the logical volume.
 
+- sshd decoder on 5.0: Wazuh 5.0 has no decoder for sshd lines forwarded through rsyslog (RFC3339 timestamp), so they were
+  indexed with the root decoder only and `user.name` / `source.ip` stayed empty. `integrations/wazuh/wazuh5/decoder-sshd.json`
+  (child of `decoder/lab-root/0`, check `contains("sshd[")`, `parse|event.original` for "Failed password for [invalid user] U from IP
+  port N ssh2" and "Accepted password ...", then maps `event.category: authentication`, `event.action`, `event.outcome`,
+  `process.name`) is installed by `scripts/install_wazuh5_sshd_decoder.py`: it creates the decoder in draft, promotes draft -> test,
+  runs `POST /_plugins/_content_manager/logtest/normalization` on four sample lines and only promotes test -> custom with `--custom`
+  (`--skip-create` resumes). The logtest extracted user, source ip and port, pid and outcome. After promoting to custom, a
+  simulated attack (40 failed logins for `mallory-ssh2`, 1 login for `alice-lab`) reached OpenUBA as 40 `user` events with their
+  source addresses and `authentication_failed`, scored 99.97 (`n_auth_fail=40`, usual 0), and was emitted back as a finding.
+  Content Manager notes: the logtest answer is `message.output` on `/logtest/normalization`; a promotion preview must list only the
+  new decoder and its integration (the script refuses other changes unless `--allow-other-changes`).
+- `0.0.0.0` and `::` are not used as entities (DNS and firewall logs carry them); such events fall back to the agent host.
+
 ## Not covered yet
 
 - The scheduled sync (`WAZUH_SYNC_INTERVAL_SECONDS`) against 5.0 for days at a time; `sync/incremental`, `detect` and the UI test
   connection were run live on 5.0 (37k events, entities of type user, host and ip).
-- Remote syslog lines (for example sshd forwarded to the manager host) are indexed with the root decoder only: Wazuh 5.0
-  has no sshd decoder for the rsyslog timestamp format, so `user.name` and `source.ip` stay empty. OpenUBA still scored
-  the simulated attack (events mode), but a decoder created through the Content Manager would fill those fields.
+- sshd lines other than password logins (`Accepted publickey ... : RSA SHA256:...`, `Invalid user`, `Connection closed`) are
+  not decoded by `decoder-sshd.json`; they keep only the root decoder.
+- `scripts/simulate_ssh_attack.py` still reads the result back in the Wazuh 4 alert format and fails on the 5.0 events index.
 - The OpenUBA decoder stores the entity in `user.name` even when it is an IP.
 - In events mode there is no rule level or MITRE context, and the OpenUBA host itself scores high right after a deploy
   (its own sudo and docker activity).
