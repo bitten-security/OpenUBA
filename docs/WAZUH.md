@@ -31,7 +31,7 @@ Configuration (environment variables):
 | `WAZUH_INDEXER_USER` | `admin` | use a read-only role in production |
 | `WAZUH_INDEXER_PASSWORD` | empty | never commit this |
 | `WAZUH_VERIFY_TLS` | `true` | set `false` only for lab setups with self-signed certs |
-| `WAZUH_FLAVOR` | `4x` | `4x` (alerts), `5x` (findings) or `auto` (probes `wazuh-findings-v5-*` once) |
+| `WAZUH_FLAVOR` | `4x` (`auto` in `docker-compose.wazuh.yml`) | `4x` (alerts), `5x` (findings) or `auto` (probes `wazuh-findings-v5-*` once) |
 
 On 5.0 the connector reads **findings** (events that matched a detector rule), the equivalent of 4.x alerts.
 Severity keywords become numbers so `min_level` and the `n_high` feature keep working: informational 2, low 5,
