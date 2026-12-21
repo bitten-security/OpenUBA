@@ -157,9 +157,17 @@ def normalize_finding(doc: Dict[str, Any]) -> Dict[str, Any]:
     user = None
     candidates = [_get(doc, f) for f in FINDING_USER_FIELDS]
     candidates += _as_list(_get(doc, "related.user"))
+    # events that act on a group (windows 4799 "group membership enumerated") carry the group in
+    # user.target.name; it is not an account, so it must never become the entity
+    group_names = {
+        str(g).strip().lower()
+        for g in (_get(doc, "group.name"), _get(doc, "user.target.group.name"), _get(doc, "user.group.name"))
+        if g
+    }
     for value in candidates:
         text = str(value or "").strip()
-        if text and text.lower() not in IGNORED_USERS and not text.endswith("$"):
+        if text and text.lower() not in IGNORED_USERS and not text.endswith("$") \
+                and text.lower() not in group_names:
             user = text
             break
     src_ip = _get(doc, "source.ip")

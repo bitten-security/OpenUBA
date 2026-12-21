@@ -285,6 +285,11 @@ alerts are called findings.
 - The detector reads at most `WAZUH_DETECT_MAX_EVENTS` documents of `openuba-events` per run (default 500,000; it was a fixed
   50,000). The read is unordered, so a lower cap drops arbitrary events, not the oldest, and the run logs a warning when it
   cuts. The lab index had 52,994 documents, so about 3,000 were already ignored before the rebuild.
+- Windows group events (4799, "group membership enumerated") put the group in `user.target.name` and `group.name`. When the
+  actor was SYSTEM (ignored), the fallback to `user.target.name` turned the group into an entity: "Administradores" and
+  "Operadores de cópia" scored 100 with 129 alerts each. A candidate that equals `group.name`, `user.target.group.name` or
+  `user.group.name` is now never used as a user, so those events fall back to the agent host. Entities stored before the
+  fix stay in `openuba-events` until it is rebuilt with `scripts/resync_wazuh_events.py`.
 - The connector excludes `event.module: openuba` from the events and findings it reads, so OpenUBA never scores its own output.
 - `0.0.0.0` and `::` are not used as entities (DNS and firewall logs carry them); such events fall back to the agent host.
 

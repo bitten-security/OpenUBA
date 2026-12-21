@@ -439,3 +439,33 @@ def test_resync_backup_refreshes_before_counting_and_reports_the_copy():
     assert mod.backup_index(es, "openuba-events", "bak", 53412) == 53412
     assert order == ["reindex", "refresh", "count"]
     assert es.client.reindex.call_args.kwargs["body"]["dest"] == {"index": "bak"}
+
+
+def _group_enumeration(subject):
+    return {
+        "wazuh": {"agent": {"id": "004", "name": "OS-GAMER-PC"}},
+        "user": {"name": subject, "target": {"name": "Administradores",
+                 "group": {"id": "S-1-5-32-544", "name": "Administradores", "domain": "Builtin"}}},
+        "group": {"id": "S-1-5-32-544", "name": "Administradores", "domain": "Builtin"},
+        "event": {"code": "4799", "action": "accessed", "category": ["iam"], "outcome": "success"},
+    }
+
+
+def test_normalize_finding_never_uses_the_target_group_as_a_user():
+    # SYSTEM is ignored, so the old fallback to user.target.name picked the group as the entity
+    e = normalize_finding(_group_enumeration("Sistema"))
+    assert (e["entity"], e["entity_type"]) == ("OS-GAMER-PC", "host")
+    assert e["user"] is None
+
+
+def test_normalize_finding_keeps_the_real_actor_of_a_group_event():
+    e = normalize_finding(_group_enumeration("joaob"))
+    assert (e["entity"], e["entity_type"]) == ("joaob", "user")
+
+
+def test_normalize_finding_group_filter_is_case_insensitive_and_keeps_other_targets():
+    doc = _group_enumeration("Sistema")
+    doc["user"]["target"]["name"] = "ADMINISTRADORES"
+    assert normalize_finding(doc)["entity_type"] == "host"
+    doc["user"]["target"]["name"] = "alice"  # a real target account, not the group
+    assert normalize_finding(doc)["entity"] == "alice"
