@@ -4,7 +4,8 @@ simulate an SSH brute force against a wazuh manager, to test user extraction on 
 
 sends sshd-style syslog lines (UDP) to the manager's remote syslog listener. wazuh decodes them
 with its own sshd decoder, so the alerts carry data.srcuser / data.srcip exactly like real ones.
-then reads the alerts back and shows which openuba entity each one normalizes to.
+then reads them back (4.x alerts or 5.0 events; 5.0 needs the sshd decoder, see
+docs/WAZUH.md) and shows which openuba entity each one normalizes to.
 
   WAZUH_SYSLOG_HOST=192.168.3.21 python scripts/simulate_ssh_attack.py [--user mallory] [--count 40]
 
@@ -22,7 +23,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from core.integrations.wazuh import normalize_alert  # noqa: E402
+from core.integrations.wazuh import normalize_alert, normalize_finding  # noqa: E402
 
 
 def sshd_line(message: str, pid: int, hostname: str) -> str:
@@ -60,14 +61,23 @@ def main() -> int:
     wz = build_connector()
     print("indexer:", wz.ping())
     found = {}
+    five = wz.flavor == "5x"
+    # on 5.0 the decoded lines are events (wazuh-events-v5-*, WCS fields); on 4.x they are alerts
+    index = wz.index_pattern if "events" in str(wz.index_pattern) else "wazuh-events-v5-*"
+    normalize = normalize_finding if five else normalize_alert
     deadline = time.time() + args.timeout
     while time.time() < deadline:
         for name in (args.user, "alice-lab"):
-            body = {"size": 100, "sort": [{"timestamp": "desc"}],
-                    # failed logins carry the name in data.srcuser, successful ones in data.dstuser
-                    "query": {"bool": {"should": [{"term": {"data.srcuser": name}}, {"term": {"data.dstuser": name}}],
-                                      "minimum_should_match": 1}}}
-            hits = wz._request("POST", f"/{wz.index_pattern}/_search", body)["hits"]["hits"]
+            if five:
+                body = {"size": 100, "sort": [{"@timestamp": "desc"}],
+                        "query": {"match_phrase": {"user.name": name}}}
+                hits = wz._request("POST", f"/{index}/_search", body)["hits"]["hits"]
+            else:
+                body = {"size": 100, "sort": [{"timestamp": "desc"}],
+                        # failed logins carry the name in data.srcuser, successful ones in data.dstuser
+                        "query": {"bool": {"should": [{"term": {"data.srcuser": name}}, {"term": {"data.dstuser": name}}],
+                                          "minimum_should_match": 1}}}
+                hits = wz._request("POST", f"/{wz.index_pattern}/_search", body)["hits"]["hits"]
             if hits:
                 found[name] = hits
         if args.user in found and "alice-lab" in found:
@@ -77,7 +87,7 @@ def main() -> int:
     ok = True
     for name in (args.user, "alice-lab"):
         hits = found.get(name, [])
-        events = [normalize_alert(h["_source"]) for h in hits]
+        events = [normalize(h["_source"]) for h in hits]
         users = {e["entity"] for e in events}
         types = {e["entity_type"] for e in events}
         good = bool(events) and users == {name} and types == {"user"}

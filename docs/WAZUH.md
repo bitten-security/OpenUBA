@@ -272,7 +272,6 @@ alerts are called findings.
   connection were run live on 5.0 (37k events, entities of type user, host and ip).
 - sshd lines other than password logins (`Accepted publickey ... : RSA SHA256:...`, `Invalid user`, `Connection closed`) are
   not decoded by `decoder-sshd.json`; they keep only the root decoder.
-- `scripts/simulate_ssh_attack.py` still reads the result back in the Wazuh 4 alert format and fails on the 5.0 events index.
 - The OpenUBA decoder stores the entity in `user.name` even when it is an IP.
 - In events mode there is no rule level or MITRE context, and the OpenUBA host itself scores high right after a deploy
   (its own sudo and docker activity).
