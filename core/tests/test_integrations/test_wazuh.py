@@ -231,6 +231,13 @@ def test_normalize_finding_network_event_uses_source_ip():
     assert normalize_finding(doc)["entity_type"] == "host"
 
 
+def test_normalize_finding_ignores_unspecified_source_ip():
+    for ip in ("0.0.0.0", "::", "0:0:0:0:0:0:0:0"):
+        doc = {"wazuh": {"agent": {"name": "wazuh-host"}}, "source": {"ip": ip}, "event": {"category": ["network"]}}
+        e = normalize_finding(doc)
+        assert (e["entity"], e["entity_type"]) == ("wazuh-host", "host"), ip
+
+
 def test_normalize_finding_marks_failed_logins_from_outcome():
     doc = {"wazuh": {"agent": {"name": "gw"}}, "user": {"name": "mallory-ssh"}, "source": {"ip": "203.0.113.24"},
            "event": {"category": ["authentication"], "outcome": "failure", "action": "ssh-authentication-failure"}}

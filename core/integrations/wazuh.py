@@ -126,6 +126,17 @@ FINDING_USER_FIELDS = [
 ]
 
 
+def _usable_ip(value: Any) -> bool:
+    '''
+    false for placeholders such as 0.0.0.0 and :: (unspecified) that DNS and firewall logs carry
+    '''
+    import ipaddress
+    try:
+        return not ipaddress.ip_address(str(value).strip()).is_unspecified
+    except ValueError:
+        return bool(str(value or "").strip())
+
+
 def _as_list(value: Any) -> List[Any]:
     if value is None:
         return []
@@ -155,7 +166,7 @@ def normalize_finding(doc: Dict[str, Any]) -> Dict[str, Any]:
     categories = [str(c).lower() for c in _as_list(event.get("category"))]
     if user:
         entity, entity_type = user, "user"
-    elif src_ip and "network" in categories:
+    elif src_ip and "network" in categories and _usable_ip(src_ip):
         # firewall / network events have no account: the client address tells actors
         # apart, where the agent name would lump the whole network into one entity
         entity, entity_type = str(src_ip), "ip"
