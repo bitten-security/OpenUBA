@@ -143,6 +143,15 @@ def _as_list(value: Any) -> List[Any]:
     return value if isinstance(value, list) else [value]
 
 
+def _dns_query(doc: Dict[str, Any]) -> Optional[str]:
+    '''
+    the name a DNS event asked for (lower case, no trailing dot), None for any other event
+    '''
+    name = _get(doc, "dns.question.name")
+    text = str(name).strip().rstrip(".").lower() if name else ""
+    return text or None
+
+
 def normalize_finding(doc: Dict[str, Any]) -> Dict[str, Any]:
     '''
     convert a wazuh 5 finding (_source of wazuh-findings-v5-*) into an openuba
@@ -214,6 +223,7 @@ def normalize_finding(doc: Dict[str, Any]) -> Dict[str, Any]:
         "decoder": decoders[0] if decoders else None,
         "integration": integration,
         "location": (w.get("protocol") or {}).get("location"),
+        "dns_query": _dns_query(doc),
         "full_log": event.get("original") or doc.get("message"),
     }
 

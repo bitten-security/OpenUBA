@@ -160,3 +160,51 @@ def test_a_bigger_burst_ranks_above_a_smaller_one():
     top = res.sort_values("risk_score").groupby("entity_id").tail(1).set_index("entity_id")["risk_score"]
     assert top["big"] > top["small"] >= 70.0
     assert top["big"] < 100.0
+
+
+def _dns(entity, ts, name, level=None):
+    e = _event(entity, ts, rule=None, level=level or 0, etype="ip")
+    e["dns_query"] = name
+    return e
+
+
+def test_repeated_dns_lookups_of_one_name_count_once_per_window():
+    from core.detection.wazuh_behavior import build_windows
+    ev = [_dns("10.0.0.9", T0 + timedelta(seconds=i), "time.example.com") for i in range(400)]
+    ev += [_dns("10.0.0.9", T0 + timedelta(seconds=500 + i), "other.example.com") for i in range(3)]
+    win = build_windows(pd.DataFrame(ev))
+    assert len(win) == 1 and win.iloc[0]["n_alerts"] == 2  # two distinct names, not 403
+
+
+def test_distinct_dns_names_still_add_up_and_a_new_window_counts_again():
+    from core.detection.wazuh_behavior import build_windows
+    spray = [_dns("10.0.0.9", T0 + timedelta(seconds=i), f"x{i}.bad.example") for i in range(300)]
+    later = [_dns("10.0.0.9", T0 + timedelta(hours=1, seconds=i), "x1.bad.example") for i in range(5)]
+    win = build_windows(pd.DataFrame(spray + later)).sort_values("window_start")
+    assert list(win["n_alerts"]) == [300.0, 1.0]
+
+
+def test_dns_names_are_compared_case_insensitively_and_other_entities_are_kept_apart():
+    from core.detection.wazuh_behavior import build_windows
+    ev = [_dns("a", T0, "Host.Example.com"), _dns("a", T0 + timedelta(seconds=1), "host.example.com"),
+          _dns("b", T0, "host.example.com")]
+    win = build_windows(pd.DataFrame(ev)).set_index("entity")
+    assert win.loc["a", "n_alerts"] == 1 and win.loc["b", "n_alerts"] == 1
+
+
+def test_events_without_dns_or_with_a_rule_level_are_never_collapsed():
+    from core.detection.wazuh_behavior import build_windows
+    plain = [_event("c", T0 + timedelta(seconds=i)) for i in range(10)]  # no dns_query column values
+    leveled = [_dns("d", T0 + timedelta(seconds=i), "same.example.com", level=10) for i in range(10)]
+    win = build_windows(pd.DataFrame(plain + leveled)).set_index("entity")
+    assert win.loc["c", "n_alerts"] == 10 and win.loc["d", "n_alerts"] == 10
+
+
+def test_a_blocked_dns_retry_loop_no_longer_scores_as_an_anomaly():
+    from core.detection.wazuh_behavior import score_events
+    ev = []
+    for h in range(24):  # normal day: a few different lookups an hour
+        ev += [_dns("10.0.0.9", T0 + timedelta(hours=h, minutes=i), f"site{i}.example.com") for i in range(3)]
+    ev += [_dns("10.0.0.9", T0 + timedelta(hours=25, seconds=i), "time.example.com") for i in range(600)]
+    res = score_events(pd.DataFrame(ev))
+    assert res.risk_score.max() < 70.0

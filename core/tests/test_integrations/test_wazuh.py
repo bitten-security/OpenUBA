@@ -469,3 +469,13 @@ def test_normalize_finding_group_filter_is_case_insensitive_and_keeps_other_targ
     assert normalize_finding(doc)["entity_type"] == "host"
     doc["user"]["target"]["name"] = "alice"  # a real target account, not the group
     assert normalize_finding(doc)["entity"] == "alice"
+
+
+def test_normalize_finding_exposes_the_dns_name_only_for_dns_events():
+    from core.integrations.wazuh import normalize_finding
+    dns = {"@timestamp": "2026-12-21T12:00:00Z", "source": {"ip": "10.200.200.2"}, "event": {"category": ["network"]},
+           "dns": {"question": {"name": "Time.Cloudflare.com."}}, "wazuh": {"agent": {"name": "h"}}}
+    other = {"@timestamp": "2026-12-21T12:00:00Z", "source": {"ip": "10.200.200.2"}, "event": {"category": ["network"]},
+             "wazuh": {"agent": {"name": "h"}}}
+    assert normalize_finding(dns)["dns_query"] == "time.cloudflare.com"
+    assert normalize_finding(other)["dns_query"] is None

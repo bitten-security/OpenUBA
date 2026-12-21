@@ -9,7 +9,8 @@ rule_groups, mitre_tactics.
 For every (entity, time window) it computes behavior features and compares
 them with the entity's own history using a robust z-score (median / MAD), so
 a few past outliers do not hide new ones. Entities without enough history are
-compared with their peers (same entity_type). Only increases are anomalous.
+compared with their peers (same entity_type). Only increases are anomalous. Repeated DNS lookups of one name
+count once per window (see _collapse_repeated_dns).
 
 White-box by design: details.top_features says exactly why a window scored high.
 """
@@ -37,6 +38,23 @@ def _as_list(value) -> List[Any]:
     return [value]
 
 
+def _collapse_repeated_dns(d: pd.DataFrame) -> pd.DataFrame:
+    """
+    a client asking for the same name again and again (a blocked NTP name retried every second, a
+    domain controller lookup that never answers) is one behavior, not hundreds: keep one row per
+    (entity, window, name). distinct names still add up, so a burst of many different domains
+    (scan, DGA, tunnel) scores as before. rows that carry a rule level are never collapsed.
+    """
+    if "dns_query" not in d:
+        return d
+    q = d["dns_query"].astype("string").str.strip().str.lower()
+    repeat = q.notna() & (q != "") & (d["rule_level"] <= 0)
+    dup = d.assign(_q=q)[repeat].duplicated(subset=["entity", "entity_type", "window_start", "_q"], keep="first")
+    drop = pd.Series(False, index=d.index)
+    drop.loc[dup[dup].index] = True
+    return d[~drop]
+
+
 def build_windows(df: pd.DataFrame, window: str = "1h") -> pd.DataFrame:
     """aggregate raw alerts into one feature row per (entity, window)."""
     d = df.copy()
@@ -52,6 +70,7 @@ def build_windows(df: pd.DataFrame, window: str = "1h") -> pd.DataFrame:
     if "src_ip" not in d:
         d["src_ip"] = None
     d["window_start"] = d["ts"].dt.floor(window)
+    d = _collapse_repeated_dns(d)
     groups = d["rule_groups"] if "rule_groups" in d else pd.Series([[]] * len(d), index=d.index)
     d["_auth_fail"] = groups.apply(lambda g: any("authentication_fail" in str(x) for x in _as_list(g)))
     tactics = d["mitre_tactics"] if "mitre_tactics" in d else pd.Series([[]] * len(d), index=d.index)

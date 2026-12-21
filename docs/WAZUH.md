@@ -303,6 +303,11 @@ alerts are called findings.
   threshold (risk 70) and a slow tail above it, `100 - 30 * (z_knee / z)^(1/3)`: the set of anomalous windows is exactly the
   same, only the order above 70 changes. Examples (z of the top two features): 10 -> 76, 32 -> 84, 100 -> 89, 382 -> 93, 5,000 -> 97;
   it never reaches 100. Anomalies already stored keep the score they had.
+- Repeated DNS lookups: a client asking for the same name again and again (a blocked NTP name retried every second, a domain
+  controller lookup that never answers) used to count one alert per query, and scored as a burst. The connector now keeps the
+  name asked (`dns_query`, from `dns.question.name`) and the behavior engine counts each name once per entity and window.
+  Many different names (scan, DGA, tunnel) still add up; events that carry a rule level are never collapsed. Events stored
+  before this change have no `dns_query`: run `scripts/resync_wazuh_events.py --apply --backup` to rebuild them.
 - The connector excludes `event.module: openuba` from the events and findings it reads, so OpenUBA never scores its own output.
 - `0.0.0.0` and `::` are not used as entities (DNS and firewall logs carry them); such events fall back to the agent host.
 
