@@ -118,3 +118,45 @@ def test_empty_input_raises_helpful_error():
 def test_train_reports_profile():
     out = mod.Model().train(_ctx(_normal_history("jdoe")))
     assert out["status"] == "success" and out["n_entities"] == 1 and out["n_windows"] == 24
+
+
+def _old_risk(z):
+    import math
+    return 100.0 * (1.0 - math.exp(-z / 4.0))
+
+
+def test_risk_curve_matches_the_old_one_up_to_the_threshold():
+    from core.detection.wazuh_behavior import Z_KNEE, risk_from_z
+    for z in (0.0, 0.5, 1.0, 2.0, 3.5, Z_KNEE):
+        assert abs(risk_from_z(z) - _old_risk(z)) < 1e-9
+    assert abs(risk_from_z(Z_KNEE) - 70.0) < 1e-9
+
+
+def test_risk_curve_keeps_the_same_anomalous_windows():
+    # the threshold is 70: a window is anomalous under the new curve exactly when it was under the old one
+    from core.detection.wazuh_behavior import risk_from_z
+    for z in [i / 10 for i in range(0, 400)] + [50, 100, 400, 1000, 1e5]:
+        assert (risk_from_z(z) >= 70.0) == (_old_risk(z) >= 70.0 - 1e-9), z
+
+
+def test_risk_curve_grows_past_the_threshold_without_reaching_100():
+    from core.detection.wazuh_behavior import risk_from_z
+    zs = [5, 10, 20, 40, 100, 400, 1000, 10000]
+    scores = [round(risk_from_z(z), 2) for z in zs]
+    assert scores == sorted(scores) and len(set(scores)) == len(scores)  # strictly increasing, no ties
+    assert max(scores) < 100.0
+    # the old curve tied everything above z ~ 20 at (almost) 100
+    assert round(_old_risk(400), 2) == 100.0 and risk_from_z(400) < 95.0
+    assert risk_from_z(0) == 0.0 and risk_from_z(-3) == 0.0
+
+
+def test_a_bigger_burst_ranks_above_a_smaller_one():
+    from core.detection.wazuh_behavior import score_events
+    ev = []
+    for name, burst in (("small", 60), ("big", 600)):
+        ev += [_event(name, T0 + timedelta(hours=h, minutes=i * 10)) for h in range(24) for i in range(2)]
+        ev += [_event(name, T0 + timedelta(hours=25, seconds=i)) for i in range(burst)]
+    res = score_events(pd.DataFrame(ev))
+    top = res.sort_values("risk_score").groupby("entity_id").tail(1).set_index("entity_id")["risk_score"]
+    assert top["big"] > top["small"] >= 70.0
+    assert top["big"] < 100.0

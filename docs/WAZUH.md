@@ -298,6 +298,11 @@ alerts are called findings.
   is unchanged, `0.0.0.0`); the backend still reaches Elasticsearch over the compose network. Cleaning up a leak: delete the
   matching documents from the Wazuh events and findings indices and from `openuba-events` and its backups; do not edit
   `auth.log` or the journal (audit trail), only rotating the password closes those.
+- Risk scale: the score was `100 * (1 - exp(-z/4))` over an unbounded robust z, which reaches 100.00 at z of about 20, so every
+  real burst tied at 100 and the ranking could not tell a 40x spike from a 400x one. It is now identical up to the anomaly
+  threshold (risk 70) and a slow tail above it, `100 - 30 * (z_knee / z)^(1/3)`: the set of anomalous windows is exactly the
+  same, only the order above 70 changes. Examples (z of the top two features): 10 -> 76, 32 -> 84, 100 -> 89, 382 -> 93, 5,000 -> 97;
+  it never reaches 100. Anomalies already stored keep the score they had.
 - The connector excludes `event.module: openuba` from the events and findings it reads, so OpenUBA never scores its own output.
 - `0.0.0.0` and `::` are not used as entities (DNS and firewall logs carry them); such events fall back to the agent host.
 

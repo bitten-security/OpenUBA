@@ -19,6 +19,11 @@ from typing import Any, Dict, List
 import numpy as np
 import pandas as pd
 
+# risk curve: 100 * (1 - exp(-z/4)) up to the anomaly threshold (risk 70, z = Z_KNEE), then a slow tail.
+# the plain curve reaches 100.00 at z ~ 20, so every real burst tied at the top and the order was lost
+RISK_KNEE = 70.0
+Z_KNEE = -4.0 * float(np.log(1.0 - RISK_KNEE / 100.0))
+TAIL_POWER = 3.0
 FEATURES = ["n_alerts", "n_rules", "n_src_ips", "max_level", "mean_level", "n_auth_fail", "n_high", "n_tactics"]
 HIGH_LEVEL = 10
 MAD_TO_SIGMA = 1.4826
@@ -71,6 +76,20 @@ def build_windows(df: pd.DataFrame, window: str = "1h") -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def risk_from_z(z: float) -> float:
+    """
+    map the aggregated robust z-score to a 0-100 risk. identical to 100*(1-exp(-z/4)) up to the
+    threshold (risk 70), so which windows are anomalous does not change; above it the score keeps
+    growing (100 - 30*(Z_KNEE/z)^(1/3)) instead of flattening at 100, so a 40x burst ranks below a
+    400x one. always below 100.
+    """
+    if z <= 0:
+        return 0.0
+    if z <= Z_KNEE:
+        return float(100.0 * (1.0 - np.exp(-z / 4.0)))
+    return float(100.0 - (100.0 - RISK_KNEE) * (Z_KNEE / z) ** (1.0 / TAIL_POWER))
+
+
 def _robust_stats(values: pd.DataFrame):
     med = values.median()
     mad = (values - med).abs().median() * MAD_TO_SIGMA
@@ -98,7 +117,7 @@ def score_windows(win: pd.DataFrame, min_history: int = 6, threshold: float = 70
             z = ((row[FEATURES] - med) / sd).clip(lower=0)
             top = z.sort_values(ascending=False).head(2)
             agg = float(top.mean())
-            risk = float(100.0 * (1.0 - np.exp(-agg / 4.0)))
+            risk = risk_from_z(agg)
             is_anom = risk >= threshold
             top_features = {
                 f: {"value": float(row[f]), "baseline": float(med[f]), "z": round(float(z[f]), 2)}
