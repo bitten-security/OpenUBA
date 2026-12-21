@@ -41,6 +41,21 @@ the entity is `user.name` (else the agent name), `rule_groups` comes from the ru
 from `wazuh.rule.mitre`. The 5.0 Docker deployment does not publish the indexer's 9200 port: add `ports: ["9200:9200"]`
 to `wazuh.indexer` (or join OpenUBA to the Wazuh Compose network) before pointing `WAZUH_INDEXER_URL` at it.
 
+Entity on 5.0, in order: the first of `user.name`, `user.target.name`, `source.user.name`, `destination.user.name`
+or `related.user` that is not a placeholder or machine account (`entity_type: user`); else, for events whose
+`event.category` contains `network` and that carry `source.ip`, that IP (`entity_type: ip`), so a firewall or DNS
+log tells clients apart instead of becoming one `wazuh-host` entity; else the agent name (`host`).
+
+**Findings or all events.** The default pattern reads findings (rule level, MITRE and tags feed the features).
+Set the index pattern to `wazuh-events-v5-*` (Settings > Integrations > Wazuh, field *Alerts index pattern*) to read
+every decoded event: any pattern containing `-v5-` is treated as 5.0. Events carry no rule, so `rule_level` is empty
+(counted as 0) and the score rests on volume, distinct IPs, failed logins and the entity's own history. Expect many
+more documents (DNS and firewall logs dominate) and mind the disk of the OpenUBA host: with Elasticsearch
+over its flood-stage watermark the index turns read-only and every bulk write fails (`failed` equals `fetched` in
+`/sync/incremental`) until space is freed and `index.blocks.read_only_allow_delete` is removed. Switching the pattern
+keeps the cursor, so only new events are read; use `POST /sync` with `since` for a backlog. Do not mix findings and
+events in one baseline for long: the same occurrence appears in both and inflates counts.
+
 The connection can also be set in the UI: **Settings > Integrations > Wazuh** (indexer URL, username,
 password, TLS verification, *Test Connection*). It is stored in `integration_settings` and used by the
 API and the scheduler from the next run, with no restart. When that integration is enabled and has a URL it
@@ -217,11 +232,30 @@ alerts are called findings.
   `user.name` (the decoder maps the entity there). `WazuhConnector(flavor="auto")` against the 5.0.0 indexer
   detected `5x`, fetched the 3 findings (jdoe level 5 and 12 with T1078, svc-backup level 5) and returned 1 for `min_level=10`.
 
+- Whole loop on Wazuh 5.0.0 (OpenUBA VM with the `docker-compose.wazuh.yml` stack, `WAZUH_DETECT_EMIT=true`,
+  `WAZUH_SYSLOG_HOST` set to the Wazuh host): the incremental sync indexed about 38k events (types `ip`, `host`, `user`);
+  `scripts/simulate_ssh_attack.py` (40 failed logins for `mallory-ssh`) was scored 99.97 (`n_auth_fail=40`, usual 0),
+  stored as an anomaly and emitted, and a traffic burst of `192.168.3.24` (74.72) did the same. Both showed up in
+  `wazuh-findings-v5-security*` as "OpenUBA behavior anomaly" and "OpenUBA high risk behavior" (22 findings in 2 hours with
+  the e2e tests). Rule ids are UUIDs: `d11f7635-1204-4e86-9f3d-7e219908550e` (anomaly, low) and
+  `3d161b6c-482f-4457-9b6f-fe49b7987a79` (high risk, high) in that deployment; they change when the content is
+  recreated, the titles do not. Risk 70 or more matches both rules, below 70 only the first.
+- Gotchas met while doing it: the incremental sync failed on Wazuh 5 nanosecond timestamps (`...888564949+00:00`,
+  fixed); the compose default `WAZUH_FLAVOR` was `4x`, so scripts in the container read `wazuh-alerts-*` (now `auto`);
+  `docker-compose` 1.29 fails with `KeyError: 'ContainerConfig'` when recreating a container, so redeploy with `down`
+  (never `-v`) and `up -d`, or use Compose v2; `lvextend -r` may not resize ext4 when `lvresize_fs_helper` is
+  missing, run `resize2fs` on the logical volume.
+
 ## Not covered yet
 
 - The scheduled sync (`WAZUH_SYNC_INTERVAL_SECONDS`) against 5.0 for days at a time; `sync/incremental`, `detect` and the UI test
   connection were run live on 5.0 (37k events, entities of type user, host and ip).
-- Findings only carry what the 5.0 detectors matched; there is no equivalent yet of reading all decoded events (`wazuh-events-v5-*`).
+- Remote syslog lines (for example sshd forwarded to the manager host) are indexed with the root decoder only: Wazuh 5.0
+  has no sshd decoder for the rsyslog timestamp format, so `user.name` and `source.ip` stay empty. OpenUBA still scored
+  the simulated attack (events mode), but a decoder created through the Content Manager would fill those fields.
+- The OpenUBA decoder stores the entity in `user.name` even when it is an IP.
+- In events mode there is no rule level or MITRE context, and the OpenUBA host itself scores high right after a deploy
+  (its own sudo and docker activity).
 
 - Wazuh server API (port 55000) for agent inventory and active response.
 - Prebuilt Wazuh dashboard for OpenUBA risk scores.
