@@ -168,7 +168,10 @@ def normalize_finding(doc: Dict[str, Any]) -> Dict[str, Any]:
     tags = [str(t) for t in (rule.get("tags") or [])]
     groups = [t for t in tags if t.lower() not in LEVEL_NUMBERS and not t.lower().startswith("attack.")]
     action = str(event.get("action") or "").replace("_", "-").lower()
-    if "authentication-fail" in action and "authentication_failed" not in groups:
+    failed_login = "authentication-fail" in action or (
+        "authentication" in categories and str(event.get("outcome") or "").lower() == "failure"
+    )
+    if failed_login and "authentication_failed" not in groups:
         groups.append("authentication_failed")
     decoders = (w.get("integration") or {}).get("decoders") or []
 
