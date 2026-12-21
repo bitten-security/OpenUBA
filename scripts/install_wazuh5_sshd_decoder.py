@@ -4,6 +4,7 @@ install the sshd decoder on a Wazuh 5.0 indexer (Content Manager API), step by s
 
   python scripts/install_wazuh5_sshd_decoder.py            create in draft, promote draft -> test, run logtest
   python scripts/install_wazuh5_sshd_decoder.py --custom   also promote test -> custom (live traffic)
+  python scripts/install_wazuh5_sshd_decoder.py --skip-create --custom   resume: decoder already in draft/test
 
 nothing reaches live events until --custom. each step prints what the API answered. the promotion is
 refused when the preview holds changes other than the new decoder (pass --allow-other-changes to override).
@@ -66,6 +67,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--custom", action="store_true", help="also promote test -> custom")
     ap.add_argument("--allow-other-changes", action="store_true")
+    ap.add_argument("--skip-create", action="store_true",
+                    help="the decoder already exists in draft/test (resume at the logtest or at --custom)")
     ap.add_argument("--file", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                                    "..", "integrations", "wazuh", "wazuh5", "decoder-sshd.json"))
     args = ap.parse_args()
@@ -75,20 +78,22 @@ def main() -> int:
     with open(args.file, encoding="utf-8") as f:
         body = json.load(f)
 
-    status, data = call(w, "POST", f"{CM}/decoders", body)
-    show("create decoder in draft", status, data)
-    if status not in (200, 201):
-        print("create failed (HTTP 400 with 'already exists' means a previous run created it: delete or PUT it)")
-        return 1
-
-    if not promote(w, "draft", args.allow_other_changes, body["resource"]["name"]):
-        return 1
+    if not args.skip_create:
+        status, data = call(w, "POST", f"{CM}/decoders", body)
+        show("create decoder in draft", status, data)
+        if status not in (200, 201):
+            print("create failed (if a previous run created it, rerun with --skip-create)")
+            return 1
+        if not promote(w, "draft", args.allow_other_changes, body["resource"]["name"]):
+            return 1
 
     ok = True
     for label, line in SAMPLES:
         status, data = call(w, "POST", f"{CM}/logtest/normalization",
                             {"space": "test", "queue": 1, "location": "/var/log/remote/192.168.3.27.log", "event": line})
-        out = ((data.get("message") or {}).get("normalization") or {}).get("output") if isinstance(data, dict) else None
+        msg = (data.get("message") or {}) if isinstance(data, dict) else {}
+        # the normalization-only endpoint answers message.output; /logtest nests it under normalization
+        out = msg.get("output") or (msg.get("normalization") or {}).get("output")
         print(f"== logtest [{label}]: HTTP {status}")
         if out is None:
             print(json.dumps(data, indent=1)[:1200])
