@@ -210,13 +210,17 @@ alerts are called findings.
   emitter path was run live. Two anomalies sent over UDP 514 to rsyslog reached the agent, were decoded by
   `decoder/openuba-anomaly/0` and indexed in `wazuh-events-v5-security` (`user.name`, `event.risk_score`).
   The `openuba` detector produced 3 findings: risk 91.5 matched both rules, risk 42 only the anomaly rule.
-  Logtest agreed before the detector was created. `scripts/verify_wazuh_emit.py` now reads findings on 5.0 (flavor auto-detected, rule titles instead of ids), but
-  has not been run live yet. `WazuhConnector(flavor="auto")` against the 5.0.0 indexer
+  Logtest agreed before the detector was created. `scripts/verify_wazuh_emit.py` now reads findings on 5.0 (flavor auto-detected, rule titles instead of ids) and
+  PASSED live against the 5.0.0 indexer: risk 91.5 fired "OpenUBA high risk behavior" (level high) and risk 42
+  fired "OpenUBA behavior anomaly" (level low). Pitfalls hit on the way: the container's `WAZUH_FLAVOR=4x` default
+  made the script read `wazuh-alerts-*` (compose now defaults to `auto`), and the finding lookup must match
+  `user.name` (the decoder maps the entity there). `WazuhConnector(flavor="auto")` against the 5.0.0 indexer
   detected `5x`, fetched the 3 findings (jdoe level 5 and 12 with T1078, svc-backup level 5) and returned 1 for `min_level=10`.
 
 ## Not covered yet
 
-- `sync/incremental`, `detect` and the UI test connection against a live 5.0 (only `WazuhConnector.fetch_events` was run there).
+- The scheduled sync (`WAZUH_SYNC_INTERVAL_SECONDS`) against 5.0 for days at a time; `sync/incremental`, `detect` and the UI test
+  connection were run live on 5.0 (37k events, entities of type user, host and ip).
 - Findings only carry what the 5.0 detectors matched; there is no equivalent yet of reading all decoded events (`wazuh-events-v5-*`).
 
 - Wazuh server API (port 55000) for agent inventory and active response.
