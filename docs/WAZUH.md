@@ -210,8 +210,8 @@ alerts are called findings.
   emitter path was run live. Two anomalies sent over UDP 514 to rsyslog reached the agent, were decoded by
   `decoder/openuba-anomaly/0` and indexed in `wazuh-events-v5-security` (`user.name`, `event.risk_score`).
   The `openuba` detector produced 3 findings: risk 91.5 matched both rules, risk 42 only the anomaly rule.
-  Logtest agreed before the detector was created. `scripts/verify_wazuh_emit.py` was not adapted and was
-  not run against 5.0 (it reads `wazuh-alerts-*`). `WazuhConnector(flavor="auto")` against the 5.0.0 indexer
+  Logtest agreed before the detector was created. `scripts/verify_wazuh_emit.py` now reads findings on 5.0 (flavor auto-detected, rule titles instead of ids), but
+  has not been run live yet. `WazuhConnector(flavor="auto")` against the 5.0.0 indexer
   detected `5x`, fetched the 3 findings (jdoe level 5 and 12 with T1078, svc-backup level 5) and returned 1 for `min_level=10`.
 
 ## Not covered yet
