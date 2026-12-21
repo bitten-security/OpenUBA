@@ -257,6 +257,13 @@ alerts are called findings.
   source addresses and `authentication_failed`, scored 99.97 (`n_auth_fail=40`, usual 0), and was emitted back as a finding.
   Content Manager notes: the logtest answer is `message.output` on `/logtest/normalization`; a promotion preview must list only the
   new decoder and its integration (the script refuses other changes unless `--allow-other-changes`).
+- The `openuba-anomaly` decoder (`integrations/wazuh/wazuh5/decoder.json`) writes the entity to the field that matches its
+  type: `user.name` for `user`, `source.ip` for `ip`, `host.name` for `host` (it used to put every entity in `user.name`,
+  so an IP looked like a user). It is a child of `decoder/lab-root/0`. Update an installed copy with
+  `install_wazuh5_sshd_decoder.py --file integrations/wazuh/wazuh5/decoder.json --update-id <decoder uuid> --samples openuba`
+  (draft -> test, logtest on three sample lines), then `--skip-create --custom --samples openuba` to promote. Anything that
+  filtered OpenUBA anomalies on `user.name` must look at `source.ip` / `host.name` for those entity types.
+- The connector excludes `event.module: openuba` from the events and findings it reads, so OpenUBA never scores its own output.
 - `0.0.0.0` and `::` are not used as entities (DNS and firewall logs carry them); such events fall back to the agent host.
 
 ## Not covered yet
