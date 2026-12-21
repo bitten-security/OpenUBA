@@ -425,3 +425,17 @@ def test_resync_earliest_reads_the_oldest_timestamp():
 
     assert mod.earliest(FakeConnector("2026-12-17T23:51:00.123456789Z"), "p").day == 17
     assert mod.earliest(FakeConnector(None), "p") is None
+
+
+def test_resync_backup_refreshes_before_counting_and_reports_the_copy():
+    from unittest.mock import MagicMock
+    mod = _load_resync()
+    es = MagicMock()
+    es.client.count.return_value = {"count": 53412}
+    order = []
+    es.client.reindex.side_effect = lambda **kw: order.append("reindex")
+    es.client.indices.refresh.side_effect = lambda **kw: order.append("refresh")
+    es.client.count.side_effect = lambda **kw: order.append("count") or {"count": 53412}
+    assert mod.backup_index(es, "openuba-events", "bak", 53412) == 53412
+    assert order == ["reindex", "refresh", "count"]
+    assert es.client.reindex.call_args.kwargs["body"]["dest"] == {"index": "bak"}

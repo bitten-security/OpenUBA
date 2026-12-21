@@ -10,6 +10,8 @@ Wazuh in windows (one window is deduplicated as a whole) and rewrites the index.
   python scripts/resync_wazuh_events.py --apply --backup     copy the index, clear it, write it again
   python scripts/resync_wazuh_events.py --apply --yes        same without the prompt
 
+the prompt needs a terminal: with docker exec use -i (docker exec -i ...), or pass --yes.
+
 nothing is deleted without --apply. with --backup the index is first copied to <index>-bak-<date>
 (reindex); the copy is not removed by this script. the sync cursor is only moved after every window
 was written, so a failed run can be repeated. the alert_id (Wazuh event id) is the document id, so
@@ -48,6 +50,17 @@ def earliest(connector, pattern: str):
     data = connector._request("POST", f"/{pattern}/_search", body)
     value = data["aggregations"]["first"].get("value_as_string")
     return parse_wazuh_timestamp(value) if value else None
+
+
+def backup_index(es, index: str, backup: str, expected: int) -> int:
+    '''
+    copy index to backup, refresh it and return how many documents it holds. the caller must stop when
+    that is below expected: counting right after a reindex, before a refresh, reports too few
+    '''
+    es.client.reindex(body={"source": {"index": index}, "dest": {"index": backup}},
+                      wait_for_completion=True, request_timeout=3600)
+    es.client.indices.refresh(index=backup)
+    return int(es.client.count(index=backup)["count"])
 
 
 def main() -> int:
@@ -91,13 +104,17 @@ def main() -> int:
             print("could not connect to the OpenUBA Elasticsearch")
             return 1
         exists = es.client.indices.exists(index=args.index)
-        before = es.client.count(index=args.index)["count"] if exists else 0
+        if exists:
+            es.client.indices.refresh(index=args.index)
+        before = int(es.client.count(index=args.index)["count"]) if exists else 0
         print(f"{args.index}: {before} documents now")
         if args.backup and exists and before:
-            bak = f"{args.index}-bak-{now.strftime('%Y%m%d%H%M')}"
-            es.client.reindex(body={"source": {"index": args.index}, "dest": {"index": bak}},
-                              wait_for_completion=True, request_timeout=3600)
-            print(f"backup: {bak} ({es.client.count(index=bak)['count']} documents)")
+            bak = f"{args.index}-bak-{now.strftime('%Y%m%d%H%M%S')}"
+            copied = backup_index(es, args.index, bak, before)
+            print(f"backup: {bak} ({copied} documents)")
+            if copied < before:
+                print(f"the backup has {copied} of {before} documents: stopping, nothing was cleared")
+                return 1
         if exists and before and not args.yes:
             answer = input(f"delete the {before} documents of {args.index} and write them again? type yes: ")
             if answer.strip().lower() != "yes":
