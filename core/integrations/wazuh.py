@@ -291,7 +291,8 @@ class WazuhConnector:
         '''
         if self._flavor is None:
             if self._index_pattern:
-                self._flavor = "5x" if "findings-v5" in self._index_pattern else "4x"
+                # findings-v5-* and events-v5-* share the wazuh common schema (ecs fields)
+                self._flavor = "5x" if "-v5-" in self._index_pattern else "4x"
             else:
                 try:
                     self._request("GET", "/wazuh-findings-v5-*/_count")

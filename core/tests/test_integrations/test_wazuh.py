@@ -274,6 +274,20 @@ def test_auto_flavor_detects_5x_and_falls_back_to_4x():
     assert WazuhConnector(url="https://wz", session=bad, flavor="auto").flavor == "4x"
 
 
+def test_events_index_pattern_is_treated_as_5x_and_normalizes_plain_events():
+    # a decoded event has no rule: the entity still comes from user.name / source.ip
+    event = {"@timestamp": "2026-12-21T03:17:25.1Z", "wazuh": {"agent": {"name": "wazuh-host"}, "event": {"id": "e1"}},
+             "user": {"name": "mallory-ssh"}, "source": {"ip": "203.0.113.24"},
+             "event": {"original": "Failed password for invalid user mallory-ssh"}}
+    session = MagicMock()
+    session.request.return_value = _resp({"hits": {"hits": [{"_source": event, "sort": [1]}]}})
+    c = WazuhConnector(url="https://wz", session=session, flavor="auto", index_pattern="wazuh-events-v5-*")
+    ev = c.fetch_events()[0]
+    assert c.flavor == "5x" and "wazuh-events-v5-*" in session.request.call_args.args[1]
+    assert (ev["entity"], ev["entity_type"], ev["src_ip"], ev["alert_id"]) == ("mallory-ssh", "user", "203.0.113.24", "e1")
+    assert ev["rule_level"] is None
+
+
 def test_flavor_from_env_and_validation(monkeypatch):
     monkeypatch.setenv("WAZUH_FLAVOR", "5x")
     assert WazuhConnector(url="https://wz").flavor == "5x"
