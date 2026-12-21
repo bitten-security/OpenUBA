@@ -282,6 +282,9 @@ alerts are called findings.
   30,534 (about a third were second copies). Check that the connector reads the events index (`--pattern wazuh-events-v5-*`) and
   not `wazuh-findings-v5-*`, because saved Settings only apply while the integration is enabled; otherwise the environment
   (and its default pattern) is used. A 24 h first sync is capped at 50,000 documents, so a larger backlog needs this script.
+- The detector reads at most `WAZUH_DETECT_MAX_EVENTS` documents of `openuba-events` per run (default 500,000; it was a fixed
+  50,000). The read is unordered, so a lower cap drops arbitrary events, not the oldest, and the run logs a warning when it
+  cuts. The lab index had 52,994 documents, so about 3,000 were already ignored before the rebuild.
 - The connector excludes `event.module: openuba` from the events and findings it reads, so OpenUBA never scores its own output.
 - `0.0.0.0` and `::` are not used as entities (DNS and firewall logs carry them); such events fall back to the agent host.
 

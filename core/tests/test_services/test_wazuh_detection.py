@@ -104,3 +104,37 @@ def test_dry_run_explains_without_storing(monkeypatch):
     top = out["top_windows"][0]
     assert top["entity"] == "jdoe" and top["risk_score"] >= 70
     assert out["max_risk"] == top["risk_score"] and out["threshold"] == 70.0
+
+
+def _fake_scan(count):
+    def fake(client, index=None, query=None, **kw):
+        for i in range(count):
+            yield {"_source": {"source": "wazuh", "n": i}}
+    return fake
+
+
+def test_load_events_warns_when_it_cuts_at_the_limit(monkeypatch, caplog):
+    import elasticsearch.helpers as helpers
+    monkeypatch.setattr(helpers, "scan", _fake_scan(10))
+    es = MagicMock()
+    with caplog.at_level("WARNING"):
+        df = wd.load_events(es, "openuba-events", 4)
+    assert len(df) == 4
+    assert "WAZUH_DETECT_MAX_EVENTS" in caplog.text
+
+
+def test_load_events_reads_everything_under_the_limit(monkeypatch, caplog):
+    import elasticsearch.helpers as helpers
+    monkeypatch.setattr(helpers, "scan", _fake_scan(3))
+    with caplog.at_level("WARNING"):
+        assert len(wd.load_events(MagicMock(), "openuba-events", 4)) == 3
+    assert "WAZUH_DETECT_MAX_EVENTS" not in caplog.text
+
+
+def test_default_detector_reads_the_event_limit_from_the_environment(monkeypatch):
+    import core.integrations.elasticsearch as es_mod
+    monkeypatch.setattr(es_mod, "ElasticsearchConnector", lambda: MagicMock())
+    monkeypatch.delenv("WAZUH_DETECT_MAX_EVENTS", raising=False)
+    assert wd.build_default_detector().max_events == 500000
+    monkeypatch.setenv("WAZUH_DETECT_MAX_EVENTS", "1234")
+    assert wd.build_default_detector().max_events == 1234

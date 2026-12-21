@@ -38,6 +38,11 @@ def load_events(es_connector: Any, index: str, max_events: int) -> pd.DataFrame:
     for hit in scan(es_connector.client, index=index, query={"query": {"term": {"source": "wazuh"}}}):
         docs.append(hit["_source"])
         if len(docs) >= max_events:
+            # scan has no order, so the events left out are not the oldest ones
+            logger.warning(
+                f"wazuh detection read only {max_events} events of {index}; the rest is ignored. "
+                "raise WAZUH_DETECT_MAX_EVENTS"
+            )
             break
     return pd.DataFrame(docs)
 
@@ -192,7 +197,8 @@ class WazuhDetectionService:
 def build_default_detector() -> WazuhDetectionService:
     '''
     build a detector from env: WAZUH_DETECT_WINDOW, WAZUH_DETECT_THRESHOLD,
-    WAZUH_DETECT_REPORT_HOURS, WAZUH_DETECT_EMIT (true -> use WazuhEmitter sinks)
+    WAZUH_DETECT_REPORT_HOURS, WAZUH_DETECT_MAX_EVENTS (events read per run, default 500000),
+    WAZUH_DETECT_EMIT (true -> use WazuhEmitter sinks)
     '''
     from core.integrations.elasticsearch import ElasticsearchConnector
     from core.integrations.wazuh import WazuhEmitter
@@ -204,4 +210,5 @@ def build_default_detector() -> WazuhDetectionService:
         window=os.getenv("WAZUH_DETECT_WINDOW", "1h"),
         threshold=float(os.getenv("WAZUH_DETECT_THRESHOLD", "70")),
         report_last_hours=int(os.getenv("WAZUH_DETECT_REPORT_HOURS", "24")),
+        max_events=int(os.getenv("WAZUH_DETECT_MAX_EVENTS", "500000")),
     )
