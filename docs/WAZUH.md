@@ -290,6 +290,14 @@ alerts are called findings.
   "Operadores de cópia" scored 100 with 129 alerts each. A candidate that equals `group.name`, `user.target.group.name` or
   `user.group.name` is now never used as a user, so those events fall back to the agent host. Entities stored before the
   fix stay in `openuba-events` until it is rebuilt with `scripts/resync_wazuh_events.py`.
+- The OpenUBA Elasticsearch (`9200`) and Kibana (`5601`) run without security and are published on every interface, so
+  anything stored there is readable from the LAN without a login. This matters when events carry secrets: Wazuh also indexes
+  the `sudo` log of the OpenUBA VM, and a password typed on a command line (`docker exec -e PASSWORD=...`) ends up in
+  `openuba-events` (`full_log`). Never pass secrets as arguments or `-e` values; the scripts use the password saved in
+  Settings. To keep both off the network set `ELASTICSEARCH_BIND=127.0.0.1` and `KIBANA_BIND=127.0.0.1` in `.env` (default
+  is unchanged, `0.0.0.0`); the backend still reaches Elasticsearch over the compose network. Cleaning up a leak: delete the
+  matching documents from the Wazuh events and findings indices and from `openuba-events` and its backups; do not edit
+  `auth.log` or the journal (audit trail), only rotating the password closes those.
 - The connector excludes `event.module: openuba` from the events and findings it reads, so OpenUBA never scores its own output.
 - `0.0.0.0` and `::` are not used as entities (DNS and firewall logs carry them); such events fall back to the agent host.
 
