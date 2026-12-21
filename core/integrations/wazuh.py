@@ -229,7 +229,12 @@ def build_finding_query(
         filters.append({"terms": {"wazuh.rule.level": levels_at_least(min_level)}})
     if groups:
         filters.append({"terms": {"wazuh.rule.tags": groups}})
-    return {"bool": {"filter": filters}} if filters else {"match_all": {}}
+    # the anomalies OpenUBA emitted come back as events/findings (event.module "openuba"): reading
+    # them would feed the detector its own output
+    query: Dict[str, Any] = {"bool": {"must_not": [{"term": {"event.module": "openuba"}}]}}
+    if filters:
+        query["bool"]["filter"] = filters
+    return query
 
 
 def build_alert_query(

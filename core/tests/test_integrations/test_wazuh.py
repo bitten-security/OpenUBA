@@ -259,6 +259,11 @@ def test_levels_at_least_and_finding_query():
     assert {"terms": {"wazuh.rule.tags": ["openuba"]}} in q
 
 
+def test_finding_query_never_reads_openuba_own_events():
+    for q in (build_finding_query(), build_finding_query(since="a", min_level=7)):
+        assert {"term": {"event.module": "openuba"}} in q["bool"]["must_not"]
+
+
 def test_default_flavor_is_4x_and_does_not_probe():
     session = MagicMock()
     session.request.return_value = _resp({"hits": {"hits": []}})
